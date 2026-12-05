@@ -4,10 +4,14 @@
 """
 
 import json
+import re
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
+import pymorphy3
+import snowballstemmer
 from numpy.typing import NDArray
 
 from app.ranking import top_k
@@ -17,6 +21,17 @@ if TYPE_CHECKING:
 
 Variant = Literal["raw", "stem", "lemma"]
 VARIANTS: tuple[Variant, ...] = ("raw", "stem", "lemma")
+
+# Letters and digits, including Cyrillic. \w also matches "_", which is not part of a word here.
+_WORDS = re.compile(r"[^\W_]+")
+_STEMMER = snowballstemmer.stemmer("russian")
+_MORPH = pymorphy3.MorphAnalyzer()
+
+
+@cache
+def _lemma(word: str) -> str:
+    """Dictionary form of one word. Cached because pymorphy3 is slow and words repeat."""
+    return _MORPH.parse(word)[0].normal_form
 
 
 def tokenize(text: str, variant: Variant) -> list[str]:
@@ -29,7 +44,14 @@ def tokenize(text: str, variant: Variant) -> list[str]:
       - "lemma": replace each word by its pymorphy3 normal form   (реке -> река)
     Queries and documents must go through the same variant.
     """
-    raise NotImplementedError("Student task 1.7: see docs/tasks/1.7-tokenize-bm25.md")
+    words = _WORDS.findall(text.lower())
+    if variant == "raw":
+        return words
+    if variant == "stem":
+        return [_STEMMER.stemWord(word) for word in words]
+    if variant == "lemma":
+        return [_lemma(word) for word in words]
+    raise ValueError(f"unknown variant: {variant}")
 
 
 class BM25Index:

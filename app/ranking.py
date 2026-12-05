@@ -13,4 +13,8 @@ def top_k(scores: NDArray[np.floating], k: int) -> tuple[NDArray[np.intp], NDArr
     Equal scores keep corpus order: the lower position comes first. If k is larger than
     the number of documents, every document is returned. Raises ValueError if k < 1.
     """
-    raise NotImplementedError("Student task 1.7: see docs/tasks/1.7-tokenize-bm25.md")
+    if k < 1:
+        raise ValueError("k must be >= 1")
+    k = min(k, len(scores))
+    order = np.argsort(-scores, kind="stable")[:k]
+    return order, scores[order]
