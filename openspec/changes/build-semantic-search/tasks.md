@@ -2,14 +2,14 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 
 ## 1. Slice 1 — BM25 rows in the eval table
 
-- [ ] 1.1 [Claude] Commit the planning files (decisions, OpenSpec, theory guide) as the first commit on `main`, then branch `slice-1-bm25`; verify with `git log --oneline main` showing one commit
-- [ ] 1.2 [Claude] Scaffold the project: `pyproject.toml` (Python 3.12; fastapi, uvicorn, pydantic-settings, datasets, numpy, bm25s, snowballstemmer, pymorphy3; dev: pytest, httpx, ruff, mypy), `uv.lock`, ruff/mypy/pytest config with a `student` marker, `.gitignore` (data, indexes, caches, `.env`), `.env.example`, empty `app/`, `data/`, `evals/`, `tests/` packages; verify pytest, ruff and mypy all run clean
-- [ ] 1.3 [Claude] `data/prepare.py`: download RuBQ corpus/queries/qrels from a pinned revision, call the sampling function, write `corpus.jsonl`, `eval_queries.jsonl`, `unanswerable.jsonl` with stable ordering; verify with tests using a fake sampler and in-memory data
-- [ ] 1.4 [Claude] Stubs, failing tests and task cards for 1.5–1.7 (sampling, metrics, tokenization + BM25 ranking); verify `uv run pytest -m student` fails only with `NotImplementedError`
+- [x] 1.1 [Claude] Commit the planning files (decisions, OpenSpec, theory guide) as the first commit on `main`, then branch `slice-1-bm25`; verify with `git log --oneline main` showing one commit
+- [x] 1.2 [Claude] Scaffold the project: `pyproject.toml` (Python 3.12; fastapi, uvicorn, pydantic-settings, datasets, numpy, bm25s, snowballstemmer, pymorphy3; dev: pytest, httpx, ruff, mypy), `uv.lock`, ruff/mypy/pytest config with a `student` marker, `.gitignore` (data, indexes, caches, `.env`), `.env.example`, empty `app/`, `data/`, `evals/`, `tests/` packages; verify pytest, ruff and mypy all run clean
+- [x] 1.3 [Claude] `data/prepare.py`: download RuBQ corpus/queries/qrels from a pinned revision, call the sampling function, write `corpus.jsonl`, `eval_queries.jsonl`, `unanswerable.jsonl` with stable ordering; verify with tests using a fake sampler and in-memory data
+- [x] 1.4 [Claude] Stubs, failing tests and task cards for 1.5–1.7 (sampling, metrics, tokenization + BM25 ranking); verify `uv run pytest -m student` fails only with `NotImplementedError`
 - [ ] 1.5 [Student] Build the sample: 300 eval questions (seed 42), all their relevant paragraphs, 50 answerable flags, 50 non-overlapping unanswerable questions, noise excluding all 350 questions' relevant paragraphs, exactly 10,000 paragraphs; verify `tests/test_sampling.py` passes
 - [ ] 1.6 [Student] Metrics recall@k, MRR@10, nDCG@10, accuracy, with errors on empty input or k < 1, plus your own hand-worked tests (positions 1/3/15, 1/4/miss, the nDCG example); verify your tests and Claude's cross-check tests pass
 - [ ] 1.7 [Student] `tokenize(text, variant)` for raw / stem / lemma (lemma cache per word) and BM25 ranking from the full score vector with stable tie order; verify `tests/test_bm25.py` passes, including the "Багдад." and "реке/река" scenarios
-- [ ] 1.8 [Claude] `data/build_index.py` BM25 part (3 indexes, cached tokenized corpus) and `evals/run_eval.py` (markdown table, 5 warm-up queries, ms per query, indexing time, JSON run file that never overwrites); verify `uv run pytest -m "not student"` with fake retrievers
+- [x] 1.8 [Claude] `data/build_index.py` BM25 part (3 indexes, cached tokenized corpus) and `evals/run_eval.py` (markdown table, 5 warm-up queries, ms per query, indexing time, JSON run file that never overwrites); verify `uv run pytest -m "not student"` with fake retrievers
 - [ ] 1.9 [Claude] Check slice 1: run `data.prepare` twice and compare sha256 (identical), build BM25 indexes, run the eval and see 3 BM25 rows; review the student code with feedback; sanity-check BM25 nDCG@10 against NanoRuMTEB's ≈0.70; commit and open the PR
 
 ## 2. Slice 2 — Dense rows, two models
