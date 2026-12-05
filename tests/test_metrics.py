@@ -85,3 +85,16 @@ def test_accuracy_spec_example() -> None:
 def test_invalid_input_raises(call) -> None:  # type: ignore[no-untyped-def]
     with pytest.raises(ValueError):
         call()
+
+
+def test_all_misses_score_zero() -> None:
+    assert recall_at_k([None, None], 20) == 0.0
+    assert mrr_at_k([None, 11], 10) == 0.0
+
+
+def test_ndcg_relevant_only_beyond_k_scores_zero() -> None:
+    assert ndcg_at_k([["x", "y", "a"]], [{"a"}], 2) == 0.0
+
+
+def test_first_relevant_rank_with_empty_relevant_set() -> None:
+    assert first_relevant_rank(["a", "b"], set()) is None
