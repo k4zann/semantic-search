@@ -1,0 +1,96 @@
+# Project decisions
+
+Decisions made while planning TZ‑2 (semantic search over a knowledge base). Each entry has a date, the decision, and why. Newest at the bottom.
+
+---
+
+### 2026-12-05 · Who does what: learning by doing
+**Decision.** The work is split into vertical slices. In each slice Claude does the plumbing and the student does the core search and evaluation logic as hands-on tasks. Claude then checks each task.
+
+| # | What works at the end | Claude (plumbing) | Student (practice; theory guide step) |
+|---|---|---|---|
+| 1 | BM25 rows in the eval table | project setup (uv, ruff, pytest), dataset download and JSONL files, the eval runner that prints the table | corpus sample with noise and seed=42 (8) · recall@k and MRR with hand-worked tests (7) · word cleanup, stemming, BM25 (1–2) |
+| 2 | Dense rows, 2 models | loading the model, batch encoding, caching to `.npy` | `query:`/`passage:` prefixes, normalizing, `E @ q` search (3–4) |
+| 3 | Hybrid row | — | RRF (6) |
+| 4 | `/search` works in all 3 modes | FastAPI app, request/response models, 422 errors, loading everything at startup, `took_ms` | review |
+| 5 | pgvector returns the same results as numpy | `docker-compose.yml`, connection, table creation, bulk load | column type, distance operator, index choice, the numpy‑vs‑pgvector check (5) |
+| 6 | `found: false` below the threshold | histogram plotting | the 50 answerable + 50 unanswerable sets, one threshold per mode (9) |
+| 7 | Part B: `/similar` and accuracy | loading MASSIVE, the `/similar` endpoint | kNN vote, choosing k on validation (10) |
+| 8 | README conclusions | README outline, the 5 run commands, a from-scratch run check | error slices, the RAG recommendation, kNN vs the task‑1 Gemini classifier (11) |
+
+**Why.** The student column is what the grade measures (comparison 25, own metrics 15, numpy = DB 15, slices and conclusions 15, Part B 10), and it covers the topics the theory quiz showed as shaky or uncovered. The plumbing teaches little and is only checked for being present.
+
+### 2026-12-05 · Vector database: PostgreSQL + pgvector, not Qdrant
+**Decision.** Use PostgreSQL with the pgvector extension, run in Docker (`pgvector/pgvector` image), accessed through `psycopg` + the `pgvector` Python package.
+**Why.** The student's choice. Things to handle: `<=>` returns cosine *distance*, so score = 1 − distance; an HNSW index makes search approximate, so the numpy comparison needs either no index (10k rows scan in milliseconds) or a high `hnsw.ef_search`. `psycopg` and `pgvector` are new dependencies, to be listed in the proposal.
+
+### 2026-12-05 · One "nothing found" threshold per search mode
+**Decision.** `/search` uses a separate threshold for each mode (bm25, dense, hybrid), each picked from that mode's own histogram of best scores.
+**Why.** The three modes produce scores on different scales (BM25 unbounded, cosine around 0.75–0.92, RRF at most ≈0.033). One shared number would never refuse in bm25 mode and always refuse in hybrid mode. Agreed during the theory quiz.
+
+### 2026-12-05 · Project location and tooling
+**Decision.** The project lives in `~/Desktop/semantic-search`, a git repository that will be pushed to GitHub (the brief requires a repository link). OpenSpec (`spec-driven` schema) drives the work: grill → `/opsx:propose` → review → `/opsx:apply` → `/opsx:archive`.
+**Why.** Same layout and workflow as task 1 (`support-classifier`).
+
+### 2026-12-05 · How a student task is handed over and checked
+**Decision.** For each student task Claude prepares (1) a stub: the function signature and a docstring saying what it must do, (2) failing tests that call it through the public interface, (3) a short task card: the goal, the theory guide step, one or two hints, no solution. The student implements until `uv run pytest` passes and says "task N done". Claude then runs the tests, ruff and the type check, reads the code, adds a few edge-case tests, checks against reference numbers where they exist, and gives feedback as explanations. Claude changes the student's code only when asked. Exception: for recall@k and MRR the student also writes their own hand-worked tests (graded at 15 points); Claude's tests are a cross-check.
+**Why.** A failing test is a clear finish line for the student and an objective check for Claude, and it follows the test-first rule in the global CLAUDE.md.
+
+### 2026-12-05 · Part B dataset: MASSIVE ru-RU from `mteb/amazon_massive_intent`
+**Decision.** Part B uses MASSIVE ru-RU, loaded from the `ru` files of `mteb/amazon_massive_intent` (train 11,514 / validation 2,033 / test 2,974; fields `text` and `label` = intent). k for kNN is chosen on validation and reported on test. The domain for the UMAP bonus is the intent prefix (`alarm_set` → `alarm`).
+**Why.** The repo named in the brief, `AmazonScience/massive`, holds only a loading script (`massive.py`) and no data files; current `datasets` doesn't run scripts and HF has no auto-converted copy (checked 2026-12-05). The mteb copy has the same row counts as the brief, loads as plain `json.gz`, is Russian like Part A and task 1, and has a validation split. The README explains the different repo id.
+
+### 2026-12-05 · Embedding models: multilingual-e5-small and bge-m3
+**Decision.** Model 1 is `intfloat/multilingual-e5-small` (≈118M parameters, 384 dimensions, `query:`/`passage:` prefixes). Model 2 is `BAAI/bge-m3` (≈568M, 1024 dimensions, no prefixes). Both run locally through `sentence-transformers` (MPS on the M4 Pro, CPU fallback), with max sequence length capped at 512 tokens. Whichever wins the table goes into pgvector.
+**Why.** Both are the examples the brief names, and they differ in family and size, so the comparison shows more than size alone. No API key, cost, rate limits or data leaving the machine. 24 GB of RAM covers bge-m3 (≈2.3 GB). The 512 cap keeps encoding fast without cutting Wikipedia paragraphs. New dependency: `sentence-transformers` (pulls in `torch`).
+
+### 2026-12-05 · BM25: bm25s fed by the student's tokenizer, three variants
+**Decision.** BM25 scoring uses `bm25s`. The student writes the token pipeline (lowercase → strip punctuation → optional stemmer or lemmatizer → list of tokens) and passes token lists to `bm25s`. The table gets three BM25 rows: raw, `snowballstemmer` (Russian), and `pymorphy3` lemmas (cached per unique word). No stop-word list.
+**Why.** The library only does the BM25 arithmetic; the tokenization, which is where most BM25 bugs come from, stays a student task. The lemma row turns the stem-vs-lemma topic (shaky in the quiz) into real numbers for about 10 extra lines. IDF already gives frequent words near-zero weight. New dependencies: `bm25s`, `snowballstemmer`, `pymorphy3` (+ its Russian dictionaries).
+
+### 2026-12-05 · Unanswerable questions come from outside the 300
+**Decision.** The threshold uses 50 answerable questions (a seeded random 50 of the 300) and 50 unanswerable ones: extra RuBQ questions picked with seed 42 from outside the 300, only among questions whose relevant paragraphs overlap with none of the 300's. Noise paragraphs are drawn from the pool minus the relevant paragraphs of all 350 questions, so no unanswerable answer can enter the corpus. The main 10k corpus is the same for every table row and for the threshold.
+**Why.** Removing answers from the corpus afterwards would change the corpus for the main table (breaking the "same queries, same corpus" rule) or require a second set of indexes. Excluding them at build time gives the same "answer not in corpus" condition. The README says so in one sentence.
+
+### 2026-12-05 · Hybrid "found" check: measure both signals, use the winner
+**Decision.** Hybrid results and their `score` come from RRF. For the "found" check, the threshold analysis records two signals on the same 50 + 50 questions: the top-1 RRF score and the top-1 dense cosine. Each gets a histogram, a best threshold, and true/false refusal rates. The service uses the signal that separates the groups better (higher true refusals minus false refusals), set in config. Expected winner: dense cosine. The two signals are never combined as a double gate. The README shows both histograms and explains the result, and notes that the brief's example hybrid score of 0.82 can't be an RRF score.
+**Why.** An RRF score depends only on ranks (the top result gets ≈0.016–0.033 whatever the query), so it likely can't tell answerable from unanswerable. Measuring both turns that into evidence from data, at the cost of one extra line. A double gate would only add false refusals.
+
+### 2026-12-05 · Threshold rule: maximize true refusals minus false refusals
+**Decision.** For each signal, every candidate threshold is scored on the 50 + 50 questions as (true-refusal rate − false-refusal rate). The highest gap wins; on a tie, the lower threshold. The README reports both rates at the chosen threshold, says what a "≤10% false refusals" rule would pick instead, and notes that the rates are slightly optimistic because the threshold is picked and reported on the same 100 questions.
+**Why.** One line, no magic number to justify, and a tie goes to the gentler threshold. With 50 per group, a separate check set isn't worth it.
+
+### 2026-12-05 · Toolchain: task-1 stack plus mypy
+**Decision.** Python 3.12, uv (`pyproject.toml` + `uv.lock`), FastAPI + uvicorn + pydantic-settings, ruff with `I` rules, pytest + httpx, and mypy (normal mode, `check_untyped_defs`, Pydantic plugin) over `app/`, `data/`, `evals/`; `bm25s`, `pymorphy3`, `snowballstemmer` get `ignore_missing_imports`. Every task check runs `uv run pytest`, `uv run ruff check .`, `uv run mypy .`.
+**Why.** Same stack as task 1. The global CLAUDE.md requires a passing type check, and task 1 had none.
+
+### 2026-12-05 · API contract
+**Decision.**
+- `GET /search`: `q` required, trimmed, whitespace-only = empty → 422; `k` 1–50, default 5, else 422; `mode` `bm25|dense|hybrid`, default `hybrid`, else 422. Response `{query, mode, found, results[{id, title, score, snippet}], took_ms}`: `score` is the raw BM25 score / cosine / RRF score by mode; `snippet` is the first 200 characters; `found: false` → `results: []`; `took_ms` is measured server-side from request to ready response.
+- Behind the modes (config, set after the eval): `bm25` = best BM25 variant; `dense` = winning model, searched in pgvector by default, `DENSE_BACKEND=numpy` to run without Docker (the tests use it); `hybrid` = RRF over the top 100 of each list, with the "found" check from the hybrid decision above.
+- `GET /similar`: `q` with the same rules. Response `{query, intent, neighbors[{text, intent, score}], took_ms}`; neighbors are the k phrases that voted, k = the tuned value from config. No `k` parameter, no threshold.
+- `GET /health` → `{"status": "ok"}`.
+**Why.** Follows the brief and fills its gaps: no default mode given (the example uses hybrid), whitespace-only `q`, the `/similar` response, and which dense backend the service uses.
+
+### 2026-12-05 · Part B kNN setup
+**Decision.** Plain majority vote among the k nearest train phrases by cosine; a tie goes to the tied intent with the higher total cosine. k ∈ {1, 3, 5, 7, 10, 15, 20, 30, 50} is chosen on validation, and the final accuracy is reported once on test. The Part B eval runs both models (an accuracy-vs-k curve each); the service uses Part A's winning model for both endpoints, and the README mentions any large Part B gap. For e5, both train and new phrases get the `query:` prefix (symmetric task, per the model card). The comparison with the task-1 Gemini classifier is reasoning only (accuracy, speed, cost, labelled data needed).
+**Why.** The brief's definition of the vote; a deterministic tie rule; no tuning on test; one model in the service halves memory and startup time; phrase-to-phrase is symmetric, unlike Part A's query-to-passage.
+
+### 2026-12-05 · Eval details
+**Decision.** One run over the same 300 questions and corpus gives 6 rows: BM25 raw, BM25 + snowball, BM25 + pymorphy3, dense e5-small, dense bge-m3, hybrid. Hybrid fuses the best BM25 row and the best dense row by MRR@10, top 100 each; no second hybrid row. Columns: recall@1, recall@5, recall@20, MRR@10, nDCG@10 (student-written, with a hand-worked test; a rough check against NanoRuMTEB's 0.70 / 0.87), ms per query (mean over the 300, query encoding included, after 5 warm-up queries), and indexing time. Output: a markdown table in the terminal plus `evals/results/<date-time>.json` (seed, models, settings, metrics, per-query ranks). Error slices: best BM25 vs best dense by per-question reciprocal rank, the 5 biggest wins each way.
+**Why.** A fair single run; the hybrid row combines the strongest of each; nDCG@10 is the only way to compare with the references; timing reflects the real cost of a search; fixed rules keep the examples from being hand-picked. Same output style as task 1.
+
+### 2026-12-05 · Bonuses in this proposal: reranker and own hard queries
+**Decision.** Two bonuses, each its own slice after the main part (slices 9 and 10):
+- Reranker: re-sort the top-20 with `BAAI/bge-reranker-v2-m3` (cross-encoder) and report the recall@1 gain and the time cost. Student: the reranking step and the before/after numbers. Claude: model loading and timing.
+- Own hard queries: 30 queries with typos, transliteration and Kazakh against the same corpus; which method drops more, BM25 or dense. Student: writing the queries and labelling their relevant paragraph ids. Claude: plugging them into the eval.
+Quantization, UMAP and Bitext are out of scope.
+**Why.** The reranker is the core technique of the next assignment (RAG) and reuses the eval's top-20 lists. The hard queries show where BM25 breaks and are easy for a Kazakh speaker to write. Bonuses count only once the main part is done, so they come last.
+
+### 2026-12-05 · Languages
+**Decision.** The README (results, conclusions, error slices) is in Russian. Code, docstrings, commit messages, OpenSpec artifacts, this file and the student task cards are in English.
+**Why.** The brief and the graders are Russian-speaking, and the task-1 README is Russian; everything else follows the language used for planning and the usual code conventions.
+
+### 2026-12-05 · OpenSpec structure: one change, 10 slice task groups
+**Decision.** One OpenSpec change holds the full design and all specs. `tasks.md` has 10 task groups, one per slice (8 main + 2 bonus), with every task marked [Claude] or [Student]. It is applied one slice at a time: Claude's plumbing → the student's stubs, tests and task card → the student's code → Claude's check → a commit on the slice's own branch and a PR.
+**Why.** The slices share one design, so reviewing it as a whole catches gaps; per-slice branches and PRs keep each review to a few minutes.
