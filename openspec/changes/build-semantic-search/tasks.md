@@ -10,7 +10,7 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 - [x] 1.6 [Student] Metrics recall@k, MRR@10, nDCG@10, accuracy, with errors on empty input or k < 1; verify the hand-worked tests in `tests/test_metrics.py` (positions 1/3/15, 1/4/miss, the nDCG example) pass
 - [x] 1.7 [Student] `tokenize(text, variant)` for raw / stem / lemma (lemma cache per word) and BM25 ranking from the full score vector with stable tie order; verify `tests/test_bm25.py` passes, including the "Багдад." and "реке/река" scenarios
 - [x] 1.8 [Claude] `data/build_index.py` BM25 part (3 indexes, cached tokenized corpus) and `evals/run_eval.py` (markdown table, 5 warm-up queries, ms per query, indexing time, JSON run file that never overwrites); verify `uv run pytest -m "not student"` with fake retrievers
-- [ ] 1.9 [Claude] Check slice 1: run `data.prepare` twice and compare sha256 (identical), build BM25 indexes, run the eval and see 3 BM25 rows; review the student code with feedback; sanity-check BM25 nDCG@10 against NanoRuMTEB's ≈0.70; commit and open the PR
+- [x] 1.9 [Claude] Check slice 1: run `data.prepare` twice and compare sha256 (identical), build BM25 indexes, run the eval and see 3 BM25 rows; review the student code with feedback; sanity-check BM25 nDCG@10 against NanoRuMTEB's ≈0.70; commit and open the PR
 
 ## 2. Slice 2 — Dense rows, two models
 
