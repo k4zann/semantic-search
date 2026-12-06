@@ -13,6 +13,16 @@ from typing import Any, Protocol
 
 from app.bm25 import VARIANTS, BM25Index, Variant
 from app.corpus import Doc, EvalQuery, load_corpus, load_queries
+from app.dense import (
+    MAX_SEQ_LENGTH,
+    MODELS,
+    Encoder,
+    ModelName,
+    SentenceEncoder,
+    embed_query,
+    load_embeddings,
+    search,
+)
 from app.paths import INDEX_DIR, RESULTS_DIR
 from data.build_index import read_indexing_seconds
 from data.sampling import SEED
@@ -58,6 +68,25 @@ class BM25Retriever:
 
     def search(self, query: str, k: int) -> list[str]:
         positions, _ = self._index.search(query, k)
+        return [self._ids[p] for p in positions]
+
+
+class DenseRetriever:
+    """Searches the saved corpus embeddings; only the question is encoded per search."""
+
+    def __init__(
+        self, model: ModelName, docs: Sequence[Doc], encoder: Encoder, index_dir: Path = INDEX_DIR
+    ) -> None:
+        directory = index_dir / f"dense_{model}"
+        self.name = f"dense {model}"
+        self.indexing_seconds = read_indexing_seconds(directory)
+        self._model = model
+        self._encoder = encoder
+        self._matrix = load_embeddings(directory)
+        self._ids = [d.id for d in docs]
+
+    def search(self, query: str, k: int) -> list[str]:
+        positions, _ = search(self._matrix, embed_query(query, self._model, self._encoder), k)
         return [self._ids[p] for p in positions]
 
 
@@ -122,6 +151,7 @@ def main() -> None:
     docs = load_corpus()
     queries = load_queries()
     retrievers: list[Retriever] = [BM25Retriever(v, docs) for v in VARIANTS]
+    retrievers += [DenseRetriever(m, docs, SentenceEncoder(m)) for m in MODELS]
 
     rows = []
     for retriever in retrievers:
@@ -137,6 +167,8 @@ def main() -> None:
         "n_docs": len(docs),
         "depth": DEPTH,
         "warmup": WARMUP,
+        "models": MODELS,
+        "max_seq_length": MAX_SEQ_LENGTH,
         "rows": [
             {
                 "name": run.name,

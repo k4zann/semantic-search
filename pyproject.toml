@@ -11,6 +11,7 @@ dependencies = [
     "numpy>=2.5.5",
     "pydantic-settings>=2.16.4",
     "pymorphy3>=2.0.6",
+    "sentence-transformers>=6.3.0",
     "snowballstemmer>=3.2.1",
     "uvicorn>=0.55.0",
 ]

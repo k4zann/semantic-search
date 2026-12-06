@@ -14,8 +14,8 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 
 ## 2. Slice 2 — Dense rows, two models
 
-- [ ] 2.1 [Claude] Branch `slice-2-dense`; add `sentence-transformers`; model loading (MPS or CPU, `max_seq_length` 512), batch encoding of the corpus for e5-small and bge-m3 into `.npy`, recording indexing time; dense rows in the runner; verify tests with a fake encoder
-- [ ] 2.2 [Claude] Stubs, failing tests and task cards for 2.3–2.4; verify they fail only with `NotImplementedError`
+- [x] 2.1 [Claude] Branch `slice-2-dense`; add `sentence-transformers`; model loading (MPS or CPU, `max_seq_length` 512), batch encoding of the corpus for e5-small and bge-m3 into `.npy`, recording indexing time; dense rows in the runner; verify tests with a fake encoder
+- [x] 2.2 [Claude] Stubs, failing tests and task cards for 2.3–2.4; verify they fail only with `NotImplementedError`
 - [ ] 2.3 [Student] `format_for_model(text, role, model)`: `passage:`/`query:` for e5 in Part A, `query:` on both sides for e5 in Part B, nothing for bge-m3; verify `tests/test_dense.py::test_prefix*` passes
 - [ ] 2.4 [Student] Normalize vectors to unit length and `search(matrix, query_vec, k)` by cosine with stable tie order; verify `tests/test_dense.py` passes
 - [ ] 2.5 [Claude] Check slice 2: encode both models, run the eval and see 5 rows with indexing times; review; commit and open the PR
