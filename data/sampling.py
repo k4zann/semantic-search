@@ -3,6 +3,7 @@
 STUDENT TASK 1.5 — see docs/tasks/1.5-sampling.md.
 """
 
+import random
 from dataclasses import dataclass
 
 SEED = 42
@@ -62,4 +63,27 @@ def build_sample(
     Raises:
         ValueError: if there aren't enough questions or paragraphs to satisfy the rules.
     """
-    raise NotImplementedError("Student task 1.5: see docs/tasks/1.5-sampling.md")
+    rng = random.Random(seed)
+    
+
+    questions_with_an_answer = [q for q in query_ids if relevant.get(q)]
+
+    eval_ids = rng.sample(sorted(questions_with_an_answer), n_eval)
+    answerable = rng.sample(eval_ids, n_threshold)
+    
+    eval_paragraphs = set().union(*(relevant[q] for q in eval_ids))
+    eval_ids_set = set(eval_ids)
+    questions_outside_eval = [
+        q
+        for q in questions_with_an_answer
+        if q not in eval_ids_set and relevant[q].isdisjoint(eval_paragraphs)
+    ]
+    unanswerable = rng.sample(sorted(questions_outside_eval), n_threshold)
+
+
+    blocked = eval_paragraphs.union(*(relevant[q] for q in unanswerable))
+    noise = [p for p in corpus_ids if p not in blocked]
+
+
+    corpus = sorted(eval_paragraphs) + rng.sample(sorted(noise), corpus_size - len(eval_paragraphs))
+    return Sample(eval_ids, answerable, unanswerable, corpus)
