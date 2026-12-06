@@ -94,3 +94,7 @@ Quantization, UMAP and Bitext are out of scope.
 ### 2026-12-05 · OpenSpec structure: one change, 10 slice task groups
 **Decision.** One OpenSpec change holds the full design and all specs. `tasks.md` has 10 task groups, one per slice (8 main + 2 bonus), with every task marked [Claude] or [Student]. It is applied one slice at a time: Claude's plumbing → the student's stubs, tests and task card → the student's code → Claude's check → a commit on the slice's own branch and a PR.
 **Why.** The slices share one design, so reviewing it as a whole catches gaps; per-slice branches and PRs keep each review to a few minutes.
+
+### 2026-12-05 · Amendment: no separate student-written metric tests
+**Decision.** The student does not write `tests/test_metrics_own.py`. The hand-worked examples in `tests/test_metrics.py` (recall 1/3/15, MRR 1/4/miss, the nDCG example, error cases) are the metric tests the brief asks for. This replaces the exception in "How a student task is handed over and checked".
+**Why.** The student's call. The graded criterion ("tests on a small hand-made example") is still met by the tests in the repository; what's dropped is only the practice of writing tests before the code.

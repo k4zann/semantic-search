@@ -1,0 +1,47 @@
+[project]
+name = "semantic-search"
+version = "0.1.0"
+description = "Semantic search over a knowledge base: BM25 vs dense vs hybrid, measured"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "bm25s>=0.3.17",
+    "datasets>=5.2.0",
+    "fastapi>=0.165.1",
+    "numpy>=2.5.5",
+    "pydantic-settings>=2.16.4",
+    "pymorphy3>=2.0.6",
+    "snowballstemmer>=3.2.1",
+    "uvicorn>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "student: tests for a student task (fail with NotImplementedError until the task is done)",
+    "db: tests that need the PostgreSQL + pgvector container",
+]
+
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+files = ["app", "data", "evals", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["bm25s.*", "pymorphy3.*", "snowballstemmer.*", "datasets.*"]
+ignore_missing_imports = true

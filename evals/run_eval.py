@@ -1,0 +1,157 @@
+"""Run every retrieval approach over the same questions and corpus, print and save the table.
+
+Run: uv run python -m evals.run_eval
+"""
+
+import json
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from app.bm25 import VARIANTS, BM25Index, Variant
+from app.corpus import Doc, EvalQuery, load_corpus, load_queries
+from app.paths import INDEX_DIR, RESULTS_DIR
+from data.build_index import read_indexing_seconds
+from data.sampling import SEED
+from evals.metrics import first_relevant_rank, mrr_at_k, ndcg_at_k, recall_at_k
+
+DEPTH = 100
+"""How many results each approach returns per question (enough for recall@20 and RRF)."""
+WARMUP = 5
+"""Questions run once before timing starts; not counted."""
+
+BM25_NAMES: dict[Variant, str] = {
+    "raw": "BM25 raw",
+    "stem": "BM25 + snowball",
+    "lemma": "BM25 + pymorphy3",
+}
+METRICS = ["recall@1", "recall@5", "recall@20", "mrr@10", "ndcg@10"]
+
+
+class Retriever(Protocol):
+    name: str
+    indexing_seconds: float
+
+    def search(self, query: str, k: int) -> list[str]:
+        """Ids of the k best documents, best first."""
+        ...
+
+
+@dataclass
+class Run:
+    name: str
+    rankings: list[list[str]]
+    ms_per_query: float
+    indexing_seconds: float
+
+
+class BM25Retriever:
+    def __init__(self, variant: Variant, docs: Sequence[Doc], index_dir: Path = INDEX_DIR) -> None:
+        directory = index_dir / f"bm25_{variant}"
+        self.name = BM25_NAMES[variant]
+        self.indexing_seconds = read_indexing_seconds(directory)
+        self._index = BM25Index.load(directory)
+        self._ids = [d.id for d in docs]
+
+    def search(self, query: str, k: int) -> list[str]:
+        positions, _ = self._index.search(query, k)
+        return [self._ids[p] for p in positions]
+
+
+def run_retriever(
+    retriever: Retriever, queries: Sequence[EvalQuery], depth: int = DEPTH, warmup: int = WARMUP
+) -> Run:
+    """Search every question; time each search after `warmup` uncounted ones."""
+    for q in queries[:warmup]:
+        retriever.search(q.text, depth)
+    rankings: list[list[str]] = []
+    total = 0.0
+    for q in queries:
+        start = time.perf_counter()
+        rankings.append(retriever.search(q.text, depth))
+        total += time.perf_counter() - start
+    return Run(retriever.name, rankings, 1000 * total / len(queries), retriever.indexing_seconds)
+
+
+def first_ranks(run: Run, queries: Sequence[EvalQuery]) -> list[int | None]:
+    return [first_relevant_rank(r, set(q.relevant_ids)) for r, q in zip(run.rankings, queries)]
+
+
+def score(run: Run, queries: Sequence[EvalQuery]) -> dict[str, float]:
+    ranks = first_ranks(run, queries)
+    return {
+        "recall@1": recall_at_k(ranks, 1),
+        "recall@5": recall_at_k(ranks, 5),
+        "recall@20": recall_at_k(ranks, 20),
+        "mrr@10": mrr_at_k(ranks, 10),
+        "ndcg@10": ndcg_at_k(run.rankings, [set(q.relevant_ids) for q in queries], 10),
+    }
+
+
+def format_table(rows: Sequence[tuple[Run, dict[str, float]]]) -> str:
+    header = ["Approach", *METRICS, "ms/query", "indexing, s"]
+    lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
+    for run, metrics in rows:
+        cells = [run.name, *(f"{metrics[m]:.3f}" for m in METRICS)]
+        cells += [f"{run.ms_per_query:.1f}", f"{run.indexing_seconds:.1f}"]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def save_run(
+    record: dict[str, Any], directory: Path = RESULTS_DIR, now: datetime | None = None
+) -> Path:
+    """Save the run record as <date-time>.json without overwriting an existing file."""
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = (now or datetime.now()).strftime("%Y-%m-%d_%H-%M-%S")
+    n = 1
+    while True:
+        path = directory / (f"{stamp}.json" if n == 1 else f"{stamp}_{n}.json")
+        try:
+            with path.open("x", encoding="utf-8") as f:
+                json.dump(record, f, ensure_ascii=False, indent=2)
+            return path
+        except FileExistsError:
+            n += 1
+
+
+def main() -> None:
+    docs = load_corpus()
+    queries = load_queries()
+    retrievers: list[Retriever] = [BM25Retriever(v, docs) for v in VARIANTS]
+
+    rows = []
+    for retriever in retrievers:
+        run = run_retriever(retriever, queries)
+        rows.append((run, score(run, queries)))
+        print(f"done: {run.name}")
+
+    print()
+    print(format_table(rows))
+    record = {
+        "seed": SEED,
+        "n_queries": len(queries),
+        "n_docs": len(docs),
+        "depth": DEPTH,
+        "warmup": WARMUP,
+        "rows": [
+            {
+                "name": run.name,
+                "metrics": metrics,
+                "ms_per_query": run.ms_per_query,
+                "indexing_seconds": run.indexing_seconds,
+                "first_relevant_ranks": dict(
+                    zip((q.id for q in queries), first_ranks(run, queries))
+                ),
+            }
+            for run, metrics in rows
+        ],
+    }
+    print(f"\nsaved: {save_run(record)}")
+
+
+if __name__ == "__main__":
+    main()

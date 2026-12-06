@@ -60,6 +60,7 @@ Every ranking (BM25, dense, RRF, kNN neighbours) sorts by score descending, then
 `docker-compose.yml` runs `pgvector/pgvector` (PostgreSQL 17) on port 5432, with credentials from `.env` (`.env.example` committed). Access goes through `psycopg` 3 with `pgvector`'s type adapter. Table per model: `paragraphs_<model>(pos int primary key, id text, embedding vector(d))`. Query: `ORDER BY embedding <=> %s LIMIT k`, with score = `1 - distance`. The column type, operator and index choice (none vs HNSW with a raised `hnsw.ef_search`) are part of the student's task, constrained by the parity requirement. The parity check is `evals/check_parity.py`, run for both models.
 
 ### D7. Models and encoding
+Every method (BM25 and both dense models) indexes a paragraph as `title. text` (the MTEB convention), so they all see the same document text.
 `sentence-transformers` with `max_seq_length = 512`, batch encoding on MPS when available, otherwise CPU, `normalize_embeddings` left off so the student does the normalization. Prefixes: e5 Part A `passage:`/`query:`, e5 Part B `query:` on both sides, bge-m3 none. The service loads only the winning model, warmed up with one query at startup.
 
 ### D8. Data sources pinned
