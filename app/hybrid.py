@@ -16,4 +16,21 @@ def rrf(
     Equal scores keep first-seen order: going through the lists in the order given, each
     from rank 1 down, the document seen first comes first. Raises ValueError if depth < 1.
     """
-    raise NotImplementedError("Student task 3.2: see docs/tasks/3.2-rrf.md")
+    if depth < 1:
+        raise ValueError("depth can't be lower than 1")
+
+    scores: dict[str, float] = {}
+    for ids in lists:
+        
+        m = enumerate(ids[:depth], start = 1)
+        for (place, doc) in m:
+            scores[doc] = scores.get(doc, 0) + (1 / (k_const + place))
+    
+    return sorted(scores.items(), key = lambda doc: doc[1], reverse = True)
+
+
+
+
+
+
+    

@@ -93,6 +93,15 @@ def test_fuse_runs_fuses_each_question_in_order_and_adds_up_the_cost() -> None:
 
 
 @pytest.mark.student
+def test_fuse_runs_with_the_real_rrf_gives_ties_to_the_first_run() -> None:
+    dense = Run("dense bge-m3", [["d1", "d2"]], 20.0, 100.0)
+    bm25 = Run("BM25 + snowball", [["d3", "d2"]], 5.0, 3.0)
+    run = fuse_runs([dense, bm25])
+    # d2 is in both lists (2/62); d1 and d3 tie at 1/61, and the dense run came first.
+    assert run.rankings == [["d2", "d1", "d3"]]
+
+
+@pytest.mark.student
 def test_score_uses_first_relevant_ranks() -> None:
     run = run_retriever(FakeRetriever(), QUERIES[:2], depth=3, warmup=0)
     metrics = score(run, QUERIES[:2])
