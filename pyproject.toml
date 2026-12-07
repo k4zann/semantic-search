@@ -8,6 +8,7 @@ dependencies = [
     "bm25s>=0.3.17",
     "datasets>=5.2.0",
     "fastapi>=0.165.1",
+    "matplotlib>=3.11.2",
     "numpy>=2.5.5",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",

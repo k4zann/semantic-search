@@ -9,6 +9,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.bm25 import Variant
 from app.dense import ModelName
 from app.paths import INDEX_DIR, PREPARED_DIR, SELECTION_PATH
+from app.schemas import Mode
+
+HybridSignal = Literal["rrf", "dense"]
+"""What hybrid mode's "found" check compares with its threshold: the RRF score of its #1
+paragraph, or the dense cosine of that same paragraph."""
 
 
 class Settings(BaseSettings):
@@ -26,11 +31,26 @@ class Settings(BaseSettings):
     prepared_dir: Path = PREPARED_DIR
 
 
+class Thresholds(BaseModel):
+    """The "nothing found" rule, picked by evals.thresholds: a search whose top-1 signal is below
+    its mode's threshold answers found: false."""
+
+    bm25: float
+    dense: float
+    hybrid: float
+    hybrid_signal: HybridSignal
+
+    def for_mode(self, mode: Mode) -> float:
+        return {"bm25": self.bm25, "dense": self.dense, "hybrid": self.hybrid}[mode]
+
+
 class Selection(BaseModel):
-    """What the eval picked for the service: the best BM25 variant and dense model by MRR@10."""
+    """What the eval picked for the service: the best BM25 variant and dense model by MRR@10,
+    and the thresholds (None until evals.thresholds has run)."""
 
     bm25_variant: Variant
     dense_model: ModelName
+    thresholds: Thresholds | None = None
 
     def save(self, path: Path = SELECTION_PATH) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

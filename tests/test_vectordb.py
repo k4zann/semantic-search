@@ -156,7 +156,7 @@ def test_service_finds_through_pgvector_what_numpy_finds(db_url: str, tmp_path: 
     pg_settings = settings.model_copy(update={"dense_backend": "pgvector", "database_url": db_url})
     pg_searcher = load_searcher(pg_settings, lambda model: FakeEncoder())
     for mode in ("dense", "hybrid"):
-        want = numpy_searcher.search("кот", 5, mode)
-        got = pg_searcher.search("кот", 5, mode)
+        want = numpy_searcher.search("кот", 5, mode).hits
+        got = pg_searcher.search("кот", 5, mode).hits
         assert [doc.id for doc, _ in got] == [doc.id for doc, _ in want], mode
         assert [s for _, s in got] == pytest.approx([s for _, s in want], abs=1e-4), mode
