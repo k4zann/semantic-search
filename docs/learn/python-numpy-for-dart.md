@@ -1,6 +1,6 @@
 # Python and numpy for a Dart developer
 
-Just enough to write tasks 2.3 and 2.4 (and to read the rest of the project). Every idea comes with its Dart equivalent. The examples are similar to your tasks on purpose, but none of them is the solution.
+Just enough to write tasks 2.3, 2.4 and 3.2 (and to read the rest of the project). Every idea comes with its Dart equivalent. The examples are similar to your tasks on purpose, but none of them is the solution.
 
 Run the examples yourself as you read:
 ```bash
@@ -21,6 +21,14 @@ corpus matrix (10,000 × 384, normalized once, saved in .npy) ──search──
 
 - `format_for_model` (2.3) is string work: it puts the right prefix in front of the text.
 - `normalize` and `search` (2.4) are vector math. You write them with numpy, the standard Python library for arrays of numbers.
+
+Task 3.2 adds one step after both searches:
+```
+dense search ──▶ top 100 ids ──┐
+                               ├──rrf──▶ one fused list of (id, score), best first
+BM25 search ───▶ top 100 ids ──┘
+```
+`rrf` is plain Python: lists, a dict and a sort, with no numpy (sections 2.7–2.11).
 
 ---
 
@@ -139,6 +147,89 @@ from app.ranking import top_k
 ```python
 [w.upper() for w in words]
 ```
+
+### 2.7 A loop with a counter: `enumerate`
+
+```dart
+// Dart 3: .indexed gives (index, element) records, starting at 0
+for (final (i, name) in ['bge-m3', 'e5-small'].indexed) {
+  print('${i + 1}. $name');
+}
+```
+
+```python
+for place, name in enumerate(["bge-m3", "e5-small"], start=1):
+    print(f"{place}. {name}")
+# 1. bge-m3
+# 2. e5-small
+```
+
+`enumerate(xs)` gives `(index, element)` pairs, and the `for` unpacks each pair into two names (2.5). Without `start=` it counts from **0**, like Dart. Ranks in search start at **1**, so an off-by-one here changes every score.
+
+### 2.8 Slicing a list: the first n items
+
+```python
+podium = ["Арман", "Дина", "Ержан", "Айгуль"]
+podium[:3]      # ['Арман', 'Дина', 'Ержан']   the first 3
+podium[1:3]     # ['Дина', 'Ержан']            from index 1 up to (not including) 3
+podium[:10]     # all 4: no error when the list is shorter
+```
+
+Dart: `podium.take(3).toList()`. Note that Dart's `podium.sublist(0, 10)` **throws** when the list is shorter, while a Python slice just stops at the end. A slice is a new list; the original stays unchanged.
+
+### 2.9 Building a dict step by step
+
+Counting how many times each word appears across several sentences:
+
+```dart
+final counts = <String, int>{};
+for (final sentence in sentences) {
+  for (final w in sentence.split(' ')) {
+    counts[w] = (counts[w] ?? 0) + 1;
+  }
+}
+```
+
+```python
+counts: dict[str, int] = {}
+for sentence in sentences:
+    for w in sentence.split():
+        counts[w] = counts.get(w, 0) + 1
+```
+
+- `counts.get(w, 0)` is Dart's `counts[w] ?? 0`: the value, or 0 if the key isn't there yet. `counts[w] += 1` on a key that isn't there yet raises `KeyError`.
+- An empty dict needs its type written out, `counts: dict[str, int] = {}` (Dart `<String, int>{}`), or mypy says `Need type annotation for "counts"`.
+- **A dict remembers insertion order**, just like Dart's default `{}` (a `LinkedHashMap`): keys come back in the order they were first added. Updating a key's value later doesn't move it.
+- `counts.items()` gives `(key, value)` pairs, like Dart's `counts.entries`: `for word, n in counts.items():`.
+
+### 2.10 Sorting with `key=`
+
+```dart
+// Dart: sorts in place, and the sort is NOT guaranteed to be stable
+entries.sort((a, b) => b.value.compareTo(a.value));
+```
+
+```python
+counts = {"река": 2, "кот": 3, "город": 2}
+sorted(counts.items(), key=lambda pair: pair[1], reverse=True)
+# [('кот', 3), ('река', 2), ('город', 2)]
+```
+
+- `sorted(...)` returns a **new** list (`xs.sort()` sorts in place, like Dart's `sort`).
+- `key=` is a function that gives the value to sort by. `lambda pair: pair[1]` is Dart's `(pair) => pair[1]`: a one-expression function with no name. Here `pair` is a `(word, count)` tuple, so `pair[1]` is the count.
+- **Python's sort is stable**: items with equal keys keep the order they came in. Above, `река` and `город` both have 2, and `река` stays first because it came first in the dict. `reverse=True` keeps that too (it doesn't flip equal items), and so does sorting by a negated key, `key=lambda pair: -pair[1]`.
+- **Trap:** sorting ascending and then reversing the list, `sorted(...)[::-1]` or `list(reversed(sorted(...)))`, flips equal items too. Then `город` comes before `река`.
+- **Tuple keys** sort by the first item, then by the second on a tie, like chaining `compareTo` in Dart. `key=lambda pair: (-pair[1], pair[0])` means "count descending, then word alphabetically". You don't need it in 3.2 (stability gives the tie order there), but a later task breaks ties alphabetically.
+
+### 2.11 Division and comparing floats
+
+```python
+1 / 4      # 0.25   `/` always gives a float, like Dart's `/`
+7 // 2     # 3      integer division, Dart's `~/`
+0.1 + 0.2 == 0.3   # False: floats are rounded, as in Dart
+```
+
+Tests compare floats with `pytest.approx` (Dart's `closeTo` matcher): `assert 0.1 + 0.2 == pytest.approx(0.3)` passes. It also works inside tuples and lists: `assert result == [("A", pytest.approx(0.5))]`.
 
 ---
 
@@ -286,3 +377,7 @@ So `(10000, 384) @ (384,)` gives `(10000,)`: one score per paragraph, in corpus 
 | `operands could not be broadcast together with shapes (n,d) (n,)` | you need `keepdims=True` (3.4) |
 | `AttributeError: 'list' object has no attribute 'shape'` | a Python list where a numpy array was expected: wrap it in `np.array(...)` |
 | `assert dtype('float64') == dtype('float32')` | add `.astype(np.float32)` (3.5) |
+| `KeyError: 'A'` | `d[key] += ...` on a key that isn't in the dict yet: use `d.get(key, 0.0)` (2.9) |
+| mypy `Need type annotation for "scores"` | write the type of the empty dict: `scores: dict[str, float] = {}` (2.9) |
+| a score is `1/60` where the test wants `1/61` | `enumerate` counted from 0: add `start=1` (2.7) |
+| tied items come out in the wrong order | you reversed after sorting: use `reverse=True` or a negated key instead (2.10) |

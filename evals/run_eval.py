@@ -23,6 +23,7 @@ from app.dense import (
     load_embeddings,
     search,
 )
+from app.hybrid import rrf
 from app.paths import INDEX_DIR, RESULTS_DIR
 from data.build_index import read_indexing_seconds
 from data.sampling import SEED
@@ -56,6 +57,16 @@ class Run:
     rankings: list[list[str]]
     ms_per_query: float
     indexing_seconds: float
+
+
+Row = tuple[Run, dict[str, float]]
+"""A run and its metrics: one line of the table."""
+
+
+class Fuse(Protocol):
+    def __call__(self, lists: Sequence[Sequence[str]], *, depth: int) -> list[tuple[str, float]]:
+        """Fused (id, score) pairs, best first, from the top `depth` of each list."""
+        ...
 
 
 class BM25Retriever:
@@ -120,7 +131,34 @@ def score(run: Run, queries: Sequence[EvalQuery]) -> dict[str, float]:
     }
 
 
-def format_table(rows: Sequence[tuple[Run, dict[str, float]]]) -> str:
+def best_by_mrr(rows: Sequence[Row]) -> Run:
+    """The run with the highest MRR@10; on a tie, the first one."""
+    return max(rows, key=lambda row: row[1]["mrr@10"])[0]
+
+
+def fuse_runs(runs: Sequence[Run], fuse: Fuse = rrf, depth: int = DEPTH) -> Run:
+    """The "hybrid" run: for every question, the runs' rankings fused in the order given.
+
+    The order matters: on an RRF tie, the first run's document wins. A hybrid search runs
+    every search one after the other and then fuses, so ms per query is the runs' ms added
+    up plus the measured fusion time, and indexing time is the runs' indexing added up.
+    """
+    rankings: list[list[str]] = []
+    total = 0.0
+    for per_run in zip(*(run.rankings for run in runs)):
+        start = time.perf_counter()
+        fused = fuse(per_run, depth=depth)
+        total += time.perf_counter() - start
+        rankings.append([doc_id for doc_id, _ in fused[:depth]])
+    return Run(
+        "hybrid",
+        rankings,
+        sum(run.ms_per_query for run in runs) + 1000 * total / len(rankings),
+        sum(run.indexing_seconds for run in runs),
+    )
+
+
+def format_table(rows: Sequence[Row]) -> str:
     header = ["Approach", *METRICS, "ms/query", "indexing, s"]
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     for run, metrics in rows:
@@ -153,11 +191,17 @@ def main() -> None:
     retrievers: list[Retriever] = [BM25Retriever(v, docs) for v in VARIANTS]
     retrievers += [DenseRetriever(m, docs, SentenceEncoder(m)) for m in MODELS]
 
-    rows = []
+    rows: list[Row] = []
     for retriever in retrievers:
         run = run_retriever(retriever, queries)
         rows.append((run, score(run, queries)))
         print(f"done: {run.name}")
+
+    # Dense first: it is the stronger method, and the first list wins RRF ties.
+    sources = [best_by_mrr(rows[len(VARIANTS) :]), best_by_mrr(rows[: len(VARIANTS)])]
+    hybrid = fuse_runs(sources)
+    rows.append((hybrid, score(hybrid, queries)))
+    print(f"done: hybrid = RRF of {' and '.join(run.name for run in sources)}")
 
     print()
     print(format_table(rows))
@@ -169,6 +213,7 @@ def main() -> None:
         "warmup": WARMUP,
         "models": MODELS,
         "max_seq_length": MAX_SEQ_LENGTH,
+        "hybrid_of": [run.name for run in sources],
         "rows": [
             {
                 "name": run.name,

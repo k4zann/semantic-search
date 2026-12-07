@@ -22,9 +22,9 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 
 ## 3. Slice 3 — Hybrid row
 
-- [ ] 3.1 [Claude] Branch `slice-3-hybrid`; stub, failing tests and task card for RRF; runner picks the best BM25 and best dense rows by MRR@10 and feeds their top 100; verify the runner test with fake lists
-- [ ] 3.2 [Student] `rrf(lists, k_const=60, depth=100)` with deterministic ties; verify `tests/test_hybrid.py` passes, including the [A,B,C]/[C,A,D] and 2/61 scenarios
-- [ ] 3.3 [Claude] Check slice 3: the eval shows all 6 rows and saves the JSON run file with per-question ranks; review; commit and open the PR
+- [x] 3.1 [Claude] Branch `slice-3-hybrid`; stub, failing tests and task card for RRF; runner picks the best BM25 and best dense rows by MRR@10 and feeds their top 100; verify the runner test with fake lists
+- [x] 3.2 [Student] `rrf(lists, k_const=60, depth=100)` with deterministic ties; verify `tests/test_hybrid.py` passes, including the [A,B,C]/[C,A,D] and 2/61 scenarios
+- [x] 3.3 [Claude] Check slice 3: the eval shows all 6 rows and saves the JSON run file with per-question ranks; review; commit and open the PR
 
 ## 4. Slice 4 — `/search` in all three modes
 
