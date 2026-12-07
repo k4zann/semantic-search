@@ -1,7 +1,8 @@
 """Checks for the "nothing found" threshold analysis (evals/thresholds.py).
 
 The plumbing tests (Claude, task 6.1) use fake signals, a fake `choose` and a fake `pick`, so
-they pass while the student's functions still raise NotImplementedError.
+they pass while the student's functions still raise NotImplementedError. The `student` tests at
+the bottom are tasks 6.3 and 6.4.
 """
 
 from collections.abc import Sequence
@@ -17,6 +18,8 @@ from evals.thresholds import (
     Scores,
     SignalName,
     analyse,
+    choose_threshold,
+    pick_hybrid_signal,
     save_thresholds,
     top1_signals,
 )
@@ -129,3 +132,102 @@ def test_choice_gap_treats_equal_gaps_as_equal() -> None:
     assert Choice(0.6, 39 / 50, 4 / 50).gap == Choice(0.5, 35 / 50, 0 / 50).gap == 0.7
     assert Choice(0.5, 0.9, 0.25).gap == pytest.approx(0.65)
 
+
+# --- STUDENT TASK 6.3: choose_threshold (docs/tasks/6.3-choose-threshold.md) -----------------
+
+
+@pytest.mark.student
+def test_toy_scenario_chooses_0_83() -> None:
+    # The spec's example. 0.83 refuses 4 of 5 unanswerable (0.78, 0.80, 0.76, 0.79) and none
+    # of the answerable: gap 0.8. 0.85 also reaches 0.8 (5 of 5, but also 0.83), and is higher.
+    answerable = [0.88, 0.91, 0.85, 0.83, 0.90]
+    unanswerable = [0.78, 0.80, 0.84, 0.76, 0.79]
+    choice = choose_threshold(answerable, unanswerable)
+    assert choice.threshold == 0.83
+    assert (choice.true_refusal, choice.false_refusal) == pytest.approx((0.8, 0.0))
+
+
+@pytest.mark.student
+def test_fully_separated_groups_refuse_every_unanswerable() -> None:
+    choice = choose_threshold([0.9, 0.8], [0.3, 0.5])
+    assert choice == Choice(0.8, true_refusal=1.0, false_refusal=0.0)
+
+
+@pytest.mark.student
+def test_a_score_equal_to_the_threshold_is_not_refused() -> None:
+    # At 0.5 only 0.2 is below: the unanswerable 0.5 stays, and so does the answerable 0.5.
+    choice = choose_threshold([0.5], [0.5, 0.2])
+    assert choice == Choice(0.5, true_refusal=0.5, false_refusal=0.0)
+
+
+@pytest.mark.student
+def test_rates_are_shares_of_their_own_group() -> None:
+    # 4 answerable, 2 unanswerable. At 0.7: both unanswerable are below (2/2) and one of
+    # the answerable, 0.6 (1/4): gap 0.75, the best.
+    choice = choose_threshold([0.9, 0.8, 0.7, 0.6], [0.5, 0.65])
+    assert choice == Choice(0.7, true_refusal=1.0, false_refusal=0.25)
+
+
+@pytest.mark.student
+def test_when_nothing_separates_nothing_is_refused() -> None:
+    # Every unanswerable scores higher than every answerable: any refusal hurts more than it
+    # helps. The lowest observed score refuses nobody (gap 0), so it wins.
+    choice = choose_threshold([0.1, 0.2], [0.8, 0.9])
+    assert choice == Choice(0.1, true_refusal=0.0, false_refusal=0.0)
+
+
+@pytest.mark.student
+def test_equal_gaps_count_as_a_tie_despite_float_rounding() -> None:
+    # 50 + 50 questions, like the real data. Two thresholds reach a gap of 0.7: 0.50 refuses
+    # 35 unanswerable and no answerable; 0.60 refuses 39 and 4. As floats, 35/50 - 0/50 is 0.7
+    # but 39/50 - 4/50 is 0.7000000000000001. It's a tie all the same: the lower one wins.
+    unanswerable = [round(0.10 + 0.01 * i, 2) for i in range(35)]  # 0.10 ... 0.44
+    unanswerable += [0.54, 0.55, 0.56, 0.57] + [round(0.90 + 0.005 * i, 3) for i in range(11)]
+    answerable = [0.50, 0.51, 0.52, 0.53] + [round(0.60 + 0.005 * i, 3) for i in range(46)]
+    choice = choose_threshold(answerable, unanswerable)
+    assert choice.threshold == 0.5
+    assert (choice.true_refusal, choice.false_refusal) == pytest.approx((0.7, 0.0))
+
+
+@pytest.mark.student
+def test_the_callers_lists_are_not_changed() -> None:
+    answerable, unanswerable = [0.88, 0.91, 0.85], [0.78, 0.84, 0.76]
+    choose_threshold(answerable, unanswerable)
+    assert answerable == [0.88, 0.91, 0.85]
+    assert unanswerable == [0.78, 0.84, 0.76]
+
+
+@pytest.mark.student
+@pytest.mark.parametrize(
+    ("answerable", "unanswerable"), [([], [0.5]), ([0.5], []), ([], [])], ids=["a", "u", "both"]
+)
+def test_an_empty_group_is_an_error(answerable: list[float], unanswerable: list[float]) -> None:
+    with pytest.raises(ValueError):
+        choose_threshold(answerable, unanswerable)
+
+
+# --- STUDENT TASK 6.4: pick_hybrid_signal (docs/tasks/6.4-hybrid-signal.md) ------------------
+
+
+@pytest.mark.student
+def test_pick_the_higher_gap() -> None:
+    assert pick_hybrid_signal(Choice(0.03, 0.9, 0.1), Choice(0.6, 0.7, 0.1)) == "rrf"
+    assert pick_hybrid_signal(Choice(0.03, 0.7, 0.1), Choice(0.6, 0.9, 0.1)) == "dense"
+
+
+@pytest.mark.student
+def test_pick_by_gap_not_by_true_refusals_alone() -> None:
+    # dense refuses more unanswerable questions (0.9), but also half the answerable ones.
+    assert pick_hybrid_signal(Choice(0.03, 0.5, 0.0), Choice(0.6, 0.9, 0.5)) == "rrf"
+
+
+@pytest.mark.student
+def test_pick_dense_on_an_equal_gap() -> None:
+    assert pick_hybrid_signal(Choice(0.03, 0.6, 0.0), Choice(0.6, 0.6, 0.0)) == "dense"
+
+
+@pytest.mark.student
+def test_pick_dense_when_gaps_are_equal_on_paper() -> None:
+    # Both gaps are 0.6, but as floats 0.8 - 0.2 is 0.6000000000000001 and 0.7 - 0.1 is 0.6.
+    assert 0.8 - 0.2 > 0.7 - 0.1
+    assert pick_hybrid_signal(Choice(0.03, 0.8, 0.2), Choice(0.6, 0.7, 0.1)) == "dense"
