@@ -10,6 +10,8 @@ from typing import Literal, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from app.ranking import top_k
+
 ModelName = Literal["e5-small", "bge-m3"]
 Role = Literal["query", "passage"]
 
@@ -30,12 +32,15 @@ def format_for_model(text: str, role: Role, model: ModelName) -> str:
     Part B (intent phrases) is a symmetric task, so its callers pass role "query" for both
     the train phrases and the new phrase.
     """
-    raise NotImplementedError("Student task 2.3: see docs/tasks/2.3-prefixes.md")
+    if model == "bge-m3":
+        return text
+    else:
+        return f"{role}: {text}"
 
 
 def normalize(matrix: NDArray[np.floating]) -> NDArray[np.float32]:
     """Every row scaled to unit length (L2 norm 1), as float32. The shape stays the same."""
-    raise NotImplementedError("Student task 2.4: see docs/tasks/2.4-cosine-search.md")
+    return (matrix / np.linalg.norm(matrix, axis=1, keepdims=True)).astype(np.float32)
 
 
 def search(
@@ -47,7 +52,11 @@ def search(
     product. Equal scores keep corpus order (lower position first). If k is larger than the
     number of rows, every row is returned. Raises ValueError if k < 1.
     """
-    raise NotImplementedError("Student task 2.4: see docs/tasks/2.4-cosine-search.md")
+    scores = matrix @ query_vec
+
+    return top_k(scores, k)
+
+    
 
 
 class Encoder(Protocol):
