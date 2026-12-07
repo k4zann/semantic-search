@@ -28,7 +28,7 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 
 ## 4. Slice 4 — `/search` in all three modes
 
-- [ ] 4.1 [Claude] Branch `slice-4-api`; `app/config.py`, `app/schemas.py`, lifespan loading of the selection file and resources, `/health`, `/search` for bm25/dense/hybrid on the numpy backend, trimming and 422 validation, 200-character snippets, `took_ms`; `run_eval` writes `data/selection.json` (best BM25 variant, winning model); verify `tests/test_api.py` covers every search-api scenario except thresholds, the database and `/similar`
+- [x] 4.1 [Claude] Branch `slice-4-api`; `app/config.py`, `app/schemas.py`, lifespan loading of the selection file and resources, `/health`, `/search` for bm25/dense/hybrid on the numpy backend, trimming and 422 validation, 200-character snippets, `took_ms`; `run_eval` writes `data/selection.json` (best BM25 variant, winning model); verify `tests/test_api.py` covers every search-api scenario except thresholds, the database and `/similar`
 - [ ] 4.2 [Student] Review the API against the contract: call every endpoint in Swagger or with curl, including all 422 cases and the default k and mode; verify by sending Claude a short list of anything that differs, or "matches"
 - [ ] 4.3 [Claude] Check slice 4: on real data every mode answers in under 1000 ms after startup; fix anything from 4.2; commit and open the PR
 

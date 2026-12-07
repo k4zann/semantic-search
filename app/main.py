@@ -1,0 +1,123 @@
+"""The search service: GET /health and GET /search over the corpus in three modes.
+
+Run: uv run uvicorn app.main:app   (needs data/selection.json from evals.run_eval)
+Docs: http://127.0.0.1:8000/docs
+"""
+
+import time
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+import numpy as np
+from fastapi import Depends, FastAPI, Query, Request
+from numpy.typing import NDArray
+
+from app.bm25 import BM25Index
+from app.config import Selection, Settings
+from app.corpus import Doc, load_corpus
+from app.dense import Encoder, ModelName, SentenceEncoder, embed_query, load_embeddings, search
+from app.hybrid import rrf
+from app.schemas import Health, Mode, QueryText, SearchResponse, SearchResult
+
+HYBRID_DEPTH = 100
+"""Hybrid mode fuses the top 100 of each list, as the eval does."""
+SNIPPET_CHARS = 200
+
+Hit = tuple[Doc, float]
+
+
+class Searcher:
+    """The corpus, the BM25 index and the dense embeddings, loaded once."""
+
+    def __init__(
+        self,
+        docs: Sequence[Doc],
+        bm25: BM25Index,
+        matrix: NDArray[np.floating],
+        model: ModelName,
+        encoder: Encoder,
+    ) -> None:
+        self._docs = docs
+        self._bm25 = bm25
+        self._matrix = matrix
+        self._model = model
+        self._encoder = encoder
+
+    def search(self, query: str, k: int, mode: Mode) -> list[Hit]:
+        """The k best documents and their scores (BM25, cosine or RRF), best first."""
+        if mode == "bm25":
+            return self._hits(*self._bm25.search(query, k))
+        query_vec = embed_query(query, self._model, self._encoder)
+        if mode == "dense":
+            return self._hits(*search(self._matrix, query_vec, k))
+        dense, _ = search(self._matrix, query_vec, HYBRID_DEPTH)
+        lexical, _ = self._bm25.search(query, HYBRID_DEPTH)
+        # Corpus positions serve as RRF's ids. Dense goes first, so it wins RRF ties
+        # (decision 2026-12-07, the same order as the eval's hybrid row).
+        fused = rrf([[str(p) for p in dense], [str(p) for p in lexical]], depth=HYBRID_DEPTH)
+        return [(self._docs[int(p)], score) for p, score in fused[:k]]
+
+    def _hits(self, positions: NDArray[np.intp], scores: NDArray[np.floating]) -> list[Hit]:
+        return [(self._docs[p], s) for p, s in zip(positions.tolist(), scores.tolist())]
+
+
+def load_searcher(
+    settings: Settings, make_encoder: Callable[[ModelName], Encoder] = SentenceEncoder
+) -> Searcher:
+    """Load what the selection file names, only the chosen model, and warm it up."""
+    if settings.dense_backend != "numpy":
+        raise RuntimeError(
+            f"DENSE_BACKEND={settings.dense_backend} is not available yet (slice 5): "
+            "set DENSE_BACKEND=numpy"
+        )
+    selection = Selection.load(settings.selection_path)
+    searcher = Searcher(
+        load_corpus(settings.prepared_dir / "corpus.jsonl"),
+        BM25Index.load(settings.index_dir / f"bm25_{selection.bm25_variant}"),
+        load_embeddings(settings.index_dir / f"dense_{selection.dense_model}"),
+        selection.dense_model,
+        make_encoder(selection.dense_model),
+    )
+    searcher.search("разогрев", 1, "hybrid")  # a model's first query is slow; not a user's
+    return searcher
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.searcher = load_searcher(Settings())
+    yield
+
+
+app = FastAPI(title="Semantic search", lifespan=lifespan)
+
+
+def get_searcher(request: Request) -> Searcher:
+    searcher: Searcher = request.app.state.searcher
+    return searcher
+
+
+@app.get("/health")
+def health() -> Health:
+    return Health()
+
+
+@app.get("/search")
+def search_corpus(
+    q: Annotated[QueryText, Query(description="The question; trimmed, must not be empty")],
+    searcher: Annotated[Searcher, Depends(get_searcher)],
+    k: Annotated[int, Query(ge=1, le=50, description="How many results")] = 5,
+    mode: Annotated[Mode, Query(description="Search method")] = "hybrid",
+) -> SearchResponse:
+    start = time.perf_counter()
+    results = [
+        SearchResult(id=doc.id, title=doc.title, score=score, snippet=doc.text[:SNIPPET_CHARS])
+        for doc, score in searcher.search(q, k, mode)
+    ]
+    return SearchResponse(
+        query=q,
+        mode=mode,
+        found=True,  # slice 6 replaces this with the per-mode threshold check
+        results=results,
+        took_ms=round(1000 * (time.perf_counter() - start), 2),
+    )

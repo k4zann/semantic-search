@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from app.config import Selection
 from app.corpus import EvalQuery
 from evals.run_eval import (
     Run,
@@ -13,6 +14,7 @@ from evals.run_eval import (
     run_retriever,
     save_run,
     score,
+    selection_for,
 )
 
 
@@ -90,6 +92,14 @@ def test_fuse_runs_fuses_each_question_in_order_and_adds_up_the_cost() -> None:
     assert run.rankings == [["d1", "d2", "d3"], ["d4", "d5", "d6"]]  # cut to depth
     assert 25.0 <= run.ms_per_query < 30.0  # both searches + the (tiny) fusion time
     assert run.indexing_seconds == 103.0  # hybrid needs both indexes
+
+
+def test_selection_names_the_variant_and_model_behind_the_best_runs(tmp_path: Path) -> None:
+    best_bm25 = Run("BM25 + snowball", [], 5.0, 3.0)
+    best_dense = Run("dense bge-m3", [], 20.0, 100.0)
+    path = tmp_path / "selection.json"
+    selection_for(best_bm25, best_dense).save(path)
+    assert Selection.load(path) == Selection(bm25_variant="stem", dense_model="bge-m3")
 
 
 @pytest.mark.student
