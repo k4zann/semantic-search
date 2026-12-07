@@ -34,7 +34,7 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 
 ## 5. Slice 5 — pgvector returns the same results as numpy
 
-- [ ] 5.1 [Claude] Branch `slice-5-pgvector`; add `psycopg` and `pgvector`; `docker-compose.yml` (pgvector/pgvector, PostgreSQL 17), `DATABASE_URL` in `.env.example`, bulk load of both models in `build_index`, the pgvector backend for `/search`, startup failure that names the database when it's unreachable; verify `db`-marked tests (skipped without Docker) and the startup-failure test
+- [x] 5.1 [Claude] Branch `slice-5-pgvector`; add `psycopg` and `pgvector`; `docker-compose.yml` (pgvector/pgvector, PostgreSQL 17), `DATABASE_URL` in `.env.example`, bulk load of both models in `build_index`, the pgvector backend for `/search`, startup failure that names the database when it's unreachable; verify `db`-marked tests (skipped without Docker) and the startup-failure test
 - [ ] 5.2 [Claude] Stubs, failing tests and task cards for 5.3–5.4; verify they fail only with `NotImplementedError`
 - [ ] 5.3 [Student] Table schema and search query: column type, distance operator, distance → cosine conversion, and the index choice (none vs HNSW with raised `ef_search`), with a 2–3 sentence reason for the README; verify the `db` tests pass with Docker running
 - [ ] 5.4 [Student] `evals/check_parity.py` comparison: top-20 ids and order identical and scores within 1e-4 for every question, reporting the first mismatch; verify `tests/test_parity.py` passes with fake result sets

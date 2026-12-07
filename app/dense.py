@@ -59,6 +59,28 @@ def search(
     
 
 
+class DenseIndex(Protocol):
+    """Corpus embeddings that can be searched: in memory (MatrixIndex) or in pgvector."""
+
+    def search(
+        self, query_vec: NDArray[np.floating], k: int
+    ) -> tuple[NDArray[np.intp], NDArray[np.floating]]:
+        """Corpus positions and cosine scores of the k best rows, best first."""
+        ...
+
+
+class MatrixIndex:
+    """The saved embeddings in memory, searched with `search` above."""
+
+    def __init__(self, matrix: NDArray[np.floating]) -> None:
+        self._matrix = matrix
+
+    def search(
+        self, query_vec: NDArray[np.floating], k: int
+    ) -> tuple[NDArray[np.intp], NDArray[np.floating]]:
+        return search(self._matrix, query_vec, k)
+
+
 class Encoder(Protocol):
     def encode(self, texts: list[str]) -> NDArray[np.float32]:
         """One raw (not normalized) embedding row per text."""

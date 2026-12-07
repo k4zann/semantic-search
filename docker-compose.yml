@@ -1,0 +1,22 @@
+# PostgreSQL 17 with the pgvector extension, for the dense search tables.
+# Start: docker compose up -d   Stop: docker compose down   (add -v to also delete the data)
+# The defaults match DATABASE_URL in app/config.py; a .env file (see .env.example) overrides them.
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-search}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-search}
+      POSTGRES_DB: ${POSTGRES_DB:-semantic_search}
+    ports:
+      - "127.0.0.1:5432:5432" # this machine only
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  pgdata:
