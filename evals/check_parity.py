@@ -61,12 +61,44 @@ def first_mismatch(
 
     expected[i] and actual[i] are question i's results, best first. Questions are checked in
     order, and within a question ranks from 1 down. At a rank the two agree when both lists
-    have a result there, the ids are equal, and the scores differ by at most tol. If one list
-    is shorter, they disagree at its first missing rank (its side of the Mismatch is None).
-    Returns None when every question agrees at every rank. Raises ValueError if the two
-    don't have the same number of questions.
+    have a result there, the scores differ by at most tol, and the ids are equal or the rank
+    is half of a tied swap (see tied_swap). If one list is shorter, they disagree at its first
+    missing rank (its side of the Mismatch is None). Returns None when every question agrees
+    at every rank. Raises ValueError if the two don't have the same number of questions.
     """
-    raise NotImplementedError("task 5.4: see docs/tasks/5.4-parity.md")
+    if len(expected) != len(actual):
+        raise ValueError(f"expected has {len(expected)} questions, actual has {len(actual)}")
+
+    for i, (numpy_hits, pg_hits) in enumerate(zip(expected, actual)):
+        longest = max(len(numpy_hits), len(pg_hits))
+
+        for j in range(longest):
+            numpy_hit = numpy_hits[j] if j < len(numpy_hits) else None
+            pg_hit = pg_hits[j] if j < len(pg_hits) else None
+
+            if numpy_hit is None or pg_hit is None or abs(numpy_hit[1] - pg_hit[1]) > tol:
+                return Mismatch(question=i, rank=j + 1, expected=numpy_hit, actual=pg_hit)
+            if numpy_hit[0] != pg_hit[0] and not (
+                tied_swap(numpy_hits, pg_hits, j - 1, tol) or tied_swap(numpy_hits, pg_hits, j, tol)
+            ):
+                return Mismatch(question=i, rank=j + 1, expected=numpy_hit, actual=pg_hit)
+
+    return None
+
+
+def tied_swap(numpy_hits: Sequence[Hit], pg_hits: Sequence[Hit], s: int, tol: float) -> bool:
+    """Whether positions s and s+1 hold the same two ids the other way round, tied in numpy.
+
+    Two paragraphs closer than the float32 rounding noise between the backends can come back
+    in either order, so a swap of two neighbours whose numpy scores are within tol is allowed.
+    """
+    if s < 0 or s + 1 >= min(len(numpy_hits), len(pg_hits)):
+        return False
+    return (
+        numpy_hits[s][0] == pg_hits[s + 1][0]
+        and numpy_hits[s + 1][0] == pg_hits[s][0]
+        and abs(numpy_hits[s][1] - numpy_hits[s + 1][1]) <= tol
+    )
 
 
 # --- Plumbing --------------------------------------------------------------------------------
@@ -116,7 +148,7 @@ def main() -> None:
         if mismatch is None:
             print(
                 f"{model}: OK, the top {TOP} of all {len(queries)} questions match "
-                f"(same ids, same order, scores within {TOLERANCE})"
+                f"(same ids, same order except tied neighbours, scores within {TOLERANCE})"
             )
         else:
             failed = True

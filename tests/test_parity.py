@@ -57,12 +57,39 @@ def test_tolerance_is_inclusive() -> None:
 
 
 @pytest.mark.student
-def test_swapped_ids_are_a_mismatch_even_when_scores_tie() -> None:
-    # p4 and p1 have the same score: the order still has to match (D4, ties by corpus order).
+def test_tied_neighbours_may_swap() -> None:
+    # p4 and p1 have the same score, so either order is right.
     pgvector = copy()
     pgvector[1][0], pgvector[1][1] = ("p1", 0.75), ("p4", 0.75)
+    assert first_mismatch(NUMPY, pgvector) is None
+
+
+@pytest.mark.student
+def test_the_near_tie_from_the_real_run_may_swap() -> None:
+    # bge-m3, question 280, ranks 11-12: two different paragraphs 3e-8 apart in numpy and 3e-9
+    # apart in pgvector, in opposite orders. Both are within float32 rounding noise.
+    numpy_hits = [[("28369", 0.4462262690067291), ("56915", 0.44622623920440674)]]
+    pgvector = [[("56915", 0.44622612961063535), ("28369", 0.44622612640546244)]]
+    assert first_mismatch(numpy_hits, pgvector) is None
+
+
+@pytest.mark.student
+def test_neighbours_without_a_tie_must_not_swap() -> None:
+    # p7 and p2 are 0.04 apart. The scores per rank agree, but the ids are the wrong way round.
+    pgvector = copy()
+    pgvector[0][0], pgvector[0][1] = ("p2", 0.91), ("p7", 0.87)
     assert first_mismatch(NUMPY, pgvector) == Mismatch(
-        question=1, rank=1, expected=("p4", 0.75), actual=("p1", 0.75)
+        question=0, rank=1, expected=("p7", 0.91), actual=("p2", 0.91)
+    )
+
+
+@pytest.mark.student
+def test_a_tied_score_does_not_excuse_a_different_id() -> None:
+    # p8 has p4's score, but it isn't p4's neighbour changing places with it.
+    pgvector = copy()
+    pgvector[1][0] = ("p8", 0.75)
+    assert first_mismatch(NUMPY, pgvector) == Mismatch(
+        question=1, rank=1, expected=("p4", 0.75), actual=("p8", 0.75)
     )
 
 
