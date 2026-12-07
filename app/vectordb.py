@@ -40,7 +40,7 @@ def create_table_sql(table: str, dim: int) -> str:
     The loader drops any old table first and fills this one with COPY (vectors as text,
     e.g. "[0.1,0.2,...]").
     """
-    raise NotImplementedError("task 5.3: see docs/tasks/5.3-pgvector-schema.md")
+    return f"CREATE TABLE {table} (pos INT PRIMARY KEY,id text, embedding vector({dim}))"
 
 
 def create_index_sql(table: str) -> str | None:
@@ -49,7 +49,7 @@ def create_index_sql(table: str) -> str | None:
     It runs once, after all rows are loaded. Without an index every search compares the query
     with every row (exact). With an approximate index a search may miss rows.
     """
-    raise NotImplementedError("task 5.3: see docs/tasks/5.3-pgvector-schema.md")
+    return None
 
 
 def search_settings() -> dict[str, str]:
@@ -57,7 +57,7 @@ def search_settings() -> dict[str, str]:
 
     For example, a setting your index needs. Return {} if there are none.
     """
-    raise NotImplementedError("task 5.3: see docs/tasks/5.3-pgvector-schema.md")
+    return {}
 
 
 def search_sql(table: str) -> str:
@@ -67,7 +67,10 @@ def search_sql(table: str) -> str:
     score is the cosine similarity (1 = same direction), not a distance, so it can be compared
     with the in-memory search. Equal scores keep corpus order: the lower pos comes first.
     """
-    raise NotImplementedError("task 5.3: see docs/tasks/5.3-pgvector-schema.md")
+    return (
+        f"SELECT pos, 1 - (embedding <=> %(query)s) AS score FROM {table} "
+        "ORDER BY score DESC, pos LIMIT %(k)s"
+    )
 
 
 # --- Plumbing --------------------------------------------------------------------------------
