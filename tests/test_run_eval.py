@@ -1,10 +1,19 @@
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from app.corpus import EvalQuery
-from evals.run_eval import Run, format_table, run_retriever, save_run, score
+from evals.run_eval import (
+    Run,
+    best_by_mrr,
+    format_table,
+    fuse_runs,
+    run_retriever,
+    save_run,
+    score,
+)
 
 
 class FakeRetriever:
@@ -46,6 +55,41 @@ def test_save_run_never_overwrites(tmp_path: Path) -> None:
     assert first.name == "2026-12-05_10-00-00.json"
     assert second.name == "2026-12-05_10-00-00_2.json"
     assert first.read_text() == '{\n  "a": 1\n}'
+
+
+def test_best_by_mrr_picks_the_highest_mrr_and_the_first_on_a_tie() -> None:
+    rows = [
+        (Run(name, [], 0.0, 0.0), {"mrr@10": mrr})
+        for name, mrr in [("BM25 raw", 0.5), ("BM25 + snowball", 0.7), ("BM25 + pymorphy3", 0.7)]
+    ]
+    assert best_by_mrr(rows).name == "BM25 + snowball"
+
+
+class FakeFuse:
+    """Stands in for the student's rrf: joins the lists, dropping repeats, and records its input."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[list[str]], int]] = []
+
+    def __call__(self, lists: Sequence[Sequence[str]], *, depth: int) -> list[tuple[str, float]]:
+        self.calls.append(([list(ranked) for ranked in lists], depth))
+        joined = dict.fromkeys(doc_id for ranked in lists for doc_id in ranked)
+        return [(doc_id, 0.0) for doc_id in joined]
+
+
+def test_fuse_runs_fuses_each_question_in_order_and_adds_up_the_cost() -> None:
+    dense = Run("dense bge-m3", [["d1", "d2", "d3"], ["d4", "d5", "d6"]], 20.0, 100.0)
+    bm25 = Run("BM25 + snowball", [["d7", "d1", "d8"], ["d6", "d9", "d4"]], 5.0, 3.0)
+    fuse = FakeFuse()
+    run = fuse_runs([dense, bm25], fuse, depth=3)
+    assert fuse.calls == [
+        ([["d1", "d2", "d3"], ["d7", "d1", "d8"]], 3),
+        ([["d4", "d5", "d6"], ["d6", "d9", "d4"]], 3),
+    ]
+    assert run.name == "hybrid"
+    assert run.rankings == [["d1", "d2", "d3"], ["d4", "d5", "d6"]]  # cut to depth
+    assert 25.0 <= run.ms_per_query < 30.0  # both searches + the (tiny) fusion time
+    assert run.indexing_seconds == 103.0  # hybrid needs both indexes
 
 
 @pytest.mark.student

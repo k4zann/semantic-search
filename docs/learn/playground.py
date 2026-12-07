@@ -33,6 +33,39 @@ dims = {"e5-small": 384, "bge-m3": 1024}
 show('dims["bge-m3"]', dims["bge-m3"])
 show('dims.get("other", 0)', dims.get("other", 0))
 
+print("\n== 2.7 enumerate: a counter next to each element")
+for place, name in enumerate(["bge-m3", "e5-small"], start=1):
+    print(f"  {place}. {name}")
+show("list(enumerate(['a', 'b']))  (from 0)", list(enumerate(["a", "b"])))
+
+print("\n== 2.8 slicing a list")
+podium = ["Арман", "Дина", "Ержан", "Айгуль"]
+show("podium[:3]", podium[:3])
+show("podium[1:3]", podium[1:3])
+show("podium[:10]  (shorter list: no error)", podium[:10])
+
+print("\n== 2.9 building a dict step by step")
+sentences = ["кот спит", "река течёт", "кот и река", "город"]
+counts: dict[str, int] = {}
+for sentence in sentences:
+    for w in sentence.split():
+        counts[w] = counts.get(w, 0) + 1
+show("counts  (keys in first-seen order)", counts)
+show("list(counts.items())", list(counts.items()))
+
+print("\n== 2.10 sorting with key=")
+by_count = sorted(counts.items(), key=lambda pair: pair[1], reverse=True)
+show("reverse=True  (ties keep their order)", by_count)
+show("by negated count  (same result)", sorted(counts.items(), key=lambda pair: -pair[1]))
+show("TRAP: ascending, then [::-1]", sorted(counts.items(), key=lambda pair: pair[1])[::-1])
+show("tuple key: count desc, then word", sorted(counts.items(), key=lambda p: (-p[1], p[0])))
+
+print("\n== 2.11 division and comparing floats")
+show("1 / 4", 1 / 4)
+show("7 // 2", 7 // 2)
+show("0.1 + 0.2 == 0.3", 0.1 + 0.2 == 0.3)
+show("abs((0.1 + 0.2) - 0.3) < 1e-9", abs((0.1 + 0.2) - 0.3) < 1e-9)
+
 print("\n== 3.1 arrays and shapes")
 m = np.array([[1.0, 3.0], [2.0, 8.0]])
 v = np.array([3.0, 4.0])
