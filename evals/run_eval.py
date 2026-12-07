@@ -1,6 +1,6 @@
 """Run every retrieval approach over the same questions and corpus, print and save the table.
 
-Run: uv run python -m evals.run_eval
+Run: uv run python -m evals.run_eval   (also writes data/selection.json for the service)
 """
 
 import json
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.bm25 import VARIANTS, BM25Index, Variant
+from app.config import Selection
 from app.corpus import Doc, EvalQuery, load_corpus, load_queries
 from app.dense import (
     MAX_SEQ_LENGTH,
@@ -24,7 +25,7 @@ from app.dense import (
     search,
 )
 from app.hybrid import rrf
-from app.paths import INDEX_DIR, RESULTS_DIR
+from app.paths import INDEX_DIR, RESULTS_DIR, SELECTION_PATH
 from data.build_index import read_indexing_seconds
 from data.sampling import SEED
 from evals.metrics import first_relevant_rank, mrr_at_k, ndcg_at_k, recall_at_k
@@ -158,6 +159,13 @@ def fuse_runs(runs: Sequence[Run], fuse: Fuse = rrf, depth: int = DEPTH) -> Run:
     )
 
 
+def selection_for(best_bm25: Run, best_dense: Run) -> Selection:
+    """The BM25 variant and dense model behind the best runs: what the service will use."""
+    variant = next(v for v, name in BM25_NAMES.items() if name == best_bm25.name)
+    model = next(m for m in MODELS if f"dense {m}" == best_dense.name)
+    return Selection(bm25_variant=variant, dense_model=model)
+
+
 def format_table(rows: Sequence[Row]) -> str:
     header = ["Approach", *METRICS, "ms/query", "indexing, s"]
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
@@ -197,8 +205,9 @@ def main() -> None:
         rows.append((run, score(run, queries)))
         print(f"done: {run.name}")
 
+    best_bm25, best_dense = best_by_mrr(rows[: len(VARIANTS)]), best_by_mrr(rows[len(VARIANTS) :])
     # Dense first: it is the stronger method, and the first list wins RRF ties.
-    sources = [best_by_mrr(rows[len(VARIANTS) :]), best_by_mrr(rows[: len(VARIANTS)])]
+    sources = [best_dense, best_bm25]
     hybrid = fuse_runs(sources)
     rows.append((hybrid, score(hybrid, queries)))
     print(f"done: hybrid = RRF of {' and '.join(run.name for run in sources)}")
@@ -228,6 +237,8 @@ def main() -> None:
         ],
     }
     print(f"\nsaved: {save_run(record)}")
+    selection_for(best_bm25, best_dense).save(SELECTION_PATH)
+    print(f"saved: {SELECTION_PATH} (what the service uses)")
 
 
 if __name__ == "__main__":
