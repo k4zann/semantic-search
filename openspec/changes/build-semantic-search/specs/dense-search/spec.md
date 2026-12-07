@@ -26,8 +26,12 @@ Embeddings SHALL be normalized to unit length, and the score SHALL be their cosi
 - **THEN** the relevant paragraph can rank in the top k even though BM25 scores it 0
 
 ### Requirement: Vector database matches the exact search
-The winning model's embeddings SHALL be stored in a vector database. For every eval question, the database's top-20 SHALL contain the same ids in the same order as the exact in-memory search, with scores (as cosine similarity, not distance) equal within 1e-4.
+The winning model's embeddings SHALL be stored in a vector database. For every eval question, the database's top-20 SHALL contain the same ids in the same order as the exact in-memory search, with scores (as cosine similarity, not distance) equal within 1e-4. Two neighbouring results whose in-memory scores differ by at most 1e-4 count as tied and MAY appear in either order.
 
 #### Scenario: Parity check over the eval set
 - **WHEN** all 300 eval questions are searched in both backends
-- **THEN** every question's top-20 ids and order match, and every score differs by at most 1e-4
+- **THEN** every question's top-20 ids and order match, except that tied neighbours may swap places, and the scores at every rank differ by at most 1e-4
+
+#### Scenario: Near-tie ordered differently by float rounding
+- **WHEN** two neighbouring results' in-memory scores differ by at most 1e-4 and the database returns them the other way round
+- **THEN** the parity check still passes

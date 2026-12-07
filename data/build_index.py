@@ -1,16 +1,29 @@
 """Build the search indexes from the prepared corpus.
 
-Run: uv run python -m data.build_index
+Run: uv run python -m data.build_index                  (needs `docker compose up -d`)
+     uv run python -m data.build_index --pgvector-only  (reload only the database tables)
 """
 
+import argparse
 import json
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from app.bm25 import VARIANTS, BM25Index
+from app.config import Settings
 from app.corpus import Doc, load_corpus
-from app.dense import MODELS, Encoder, ModelName, SentenceEncoder, embed_passages, save_embeddings
+from app.dense import (
+    MODELS,
+    Encoder,
+    ModelName,
+    SentenceEncoder,
+    embed_passages,
+    load_embeddings,
+    save_embeddings,
+)
 from app.paths import INDEX_DIR
+from app.vectordb import connect, load_table, table_name
 
 
 def write_build_info(directory: Path, seconds: float) -> None:
@@ -49,14 +62,45 @@ def build_dense(
     return seconds
 
 
-def main() -> None:
+def load_pgvector(
+    docs: list[Doc], database_url: str, index_dir: Path = INDEX_DIR
+) -> dict[ModelName, float]:
+    """Replace each model's pgvector table with its saved embeddings; return seconds per model."""
+    ids = [d.id for d in docs]
+    seconds: dict[ModelName, float] = {}
+    with connect(database_url) as conn:
+        for model in MODELS:
+            start = time.perf_counter()
+            load_table(conn, table_name(model), ids, load_embeddings(index_dir / f"dense_{model}"))
+            seconds[model] = time.perf_counter() - start
+    return seconds
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--pgvector-only",
+        action="store_true",
+        help="only reload the database tables from the saved embeddings (no re-encoding)",
+    )
+    args = parser.parse_args(argv)
     docs = load_corpus()
-    for variant, secs in build_bm25(docs).items():
-        print(f"BM25 {variant}: {secs:.1f} s")
-    for model in MODELS:
-        encoder = SentenceEncoder(model)
-        secs = build_dense(docs, model, encoder)
-        print(f"dense {model} on {encoder.device}: {secs:.1f} s")
+    if not args.pgvector_only:
+        for variant, secs in build_bm25(docs).items():
+            print(f"BM25 {variant}: {secs:.1f} s")
+        for model in MODELS:
+            encoder = SentenceEncoder(model)
+            secs = build_dense(docs, model, encoder)
+            print(f"dense {model} on {encoder.device}: {secs:.1f} s")
+    try:
+        loaded = load_pgvector(docs, Settings().database_url)
+    except RuntimeError as error:
+        raise SystemExit(
+            f"{error}\nThe other indexes are saved. Once the database is up, load its tables with "
+            "`uv run python -m data.build_index --pgvector-only`."
+        ) from error
+    for model, secs in loaded.items():
+        print(f"pgvector {table_name(model)}: {secs:.1f} s")
 
 
 if __name__ == "__main__":

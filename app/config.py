@@ -16,8 +16,11 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    dense_backend: Literal["numpy", "pgvector"] = "numpy"
-    """numpy: search the saved embeddings in memory. pgvector arrives in slice 5."""
+    dense_backend: Literal["numpy", "pgvector"] = "pgvector"
+    """pgvector: search the database tables (docker compose up -d). numpy: the saved embeddings
+    searched in memory, no database needed."""
+    database_url: str = "postgresql://search:search@localhost:5432/semantic_search"
+    """The same defaults as docker-compose.yml, so neither needs a .env."""
     selection_path: Path = SELECTION_PATH
     index_dir: Path = INDEX_DIR
     prepared_dir: Path = PREPARED_DIR

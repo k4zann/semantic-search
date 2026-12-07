@@ -6,6 +6,7 @@ build the same tiny indexes on disk.
 """
 
 import json
+import socket
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from numpy.typing import NDArray
 from app.bm25 import BM25Index
 from app.config import Selection, Settings
 from app.corpus import Doc
-from app.dense import ModelName, embed_passages, save_embeddings
+from app.dense import MatrixIndex, ModelName, embed_passages, save_embeddings
 from app.main import Searcher, app, get_searcher, load_searcher
 
 KEYWORDS = ["кот", "река", "город"]
@@ -52,7 +53,8 @@ TEXTS = [d.full_text for d in DOCS]
 
 def make_searcher() -> Searcher:
     matrix = embed_passages(TEXTS, "e5-small", FakeEncoder())
-    return Searcher(DOCS, BM25Index.build(TEXTS, "stem"), matrix, "e5-small", FakeEncoder())
+    bm25 = BM25Index.build(TEXTS, "stem")
+    return Searcher(DOCS, bm25, MatrixIndex(matrix), "e5-small", FakeEncoder())
 
 
 @pytest.fixture
@@ -170,7 +172,9 @@ def write_data(root: Path, model: ModelName = "e5-small") -> Settings:
     save_embeddings(index / f"dense_{model}", embed_passages(TEXTS, model, FakeEncoder()))
     selection = root / "selection.json"
     Selection(bm25_variant="stem", dense_model=model).save(selection)
-    return Settings(selection_path=selection, index_dir=index, prepared_dir=prepared)
+    return Settings(
+        selection_path=selection, index_dir=index, prepared_dir=prepared, dense_backend="numpy"
+    )
 
 
 def test_startup_loads_only_the_selected_model_and_warms_it_up(tmp_path: Path) -> None:
@@ -192,13 +196,41 @@ def test_service_refuses_to_start_without_the_selection_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SELECTION_PATH", str(tmp_path / "selection.json"))
+    monkeypatch.setenv("DENSE_BACKEND", "numpy")
     # Entering the client runs the startup (lifespan).
     with pytest.raises(RuntimeError, match="selection.json") as error, TestClient(app):
         pass
     assert "uv run python -m evals.run_eval" in str(error.value)
 
 
-def test_pgvector_backend_is_refused_until_slice_5(tmp_path: Path) -> None:
-    settings = write_data(tmp_path).model_copy(update={"dense_backend": "pgvector"})
-    with pytest.raises(RuntimeError, match="DENSE_BACKEND=pgvector"):
-        load_searcher(settings, lambda model: FakeEncoder())
+def test_dense_backend_defaults_to_pgvector(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DENSE_BACKEND", raising=False)
+    assert Settings(_env_file=None).dense_backend == "pgvector"
+
+
+def closed_port() -> int:
+    """A local port nothing listens on: connecting to it is refused at once."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def test_service_refuses_to_start_when_the_database_is_unreachable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = write_data(tmp_path)
+    port = closed_port()
+    monkeypatch.setenv("SELECTION_PATH", str(settings.selection_path))
+    monkeypatch.setenv("INDEX_DIR", str(settings.index_dir))
+    monkeypatch.setenv("PREPARED_DIR", str(settings.prepared_dir))
+    monkeypatch.setenv("DENSE_BACKEND", "pgvector")
+    url = f"postgresql://search:s3cret@127.0.0.1:{port}/semantic_search"
+    monkeypatch.setenv("DATABASE_URL", url)
+    with (
+        pytest.raises(RuntimeError, match=f"127.0.0.1:{port}/semantic_search") as error,
+        TestClient(app),
+    ):
+        pass
+    message = str(error.value)
+    assert "docker compose up -d" in message
+    assert "s3cret" not in message  # the password never reaches logs

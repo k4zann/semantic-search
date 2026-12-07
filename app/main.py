@@ -1,6 +1,7 @@
 """The search service: GET /health and GET /search over the corpus in three modes.
 
-Run: uv run uvicorn app.main:app   (needs data/selection.json from evals.run_eval)
+Run: uv run uvicorn app.main:app   (needs data/selection.json from evals.run_eval and, with the
+default DENSE_BACKEND=pgvector, the database from `docker compose up -d`)
 Docs: http://127.0.0.1:8000/docs
 """
 
@@ -16,9 +17,18 @@ from numpy.typing import NDArray
 from app.bm25 import BM25Index
 from app.config import Selection, Settings
 from app.corpus import Doc, load_corpus
-from app.dense import Encoder, ModelName, SentenceEncoder, embed_query, load_embeddings, search
+from app.dense import (
+    DenseIndex,
+    Encoder,
+    MatrixIndex,
+    ModelName,
+    SentenceEncoder,
+    embed_query,
+    load_embeddings,
+)
 from app.hybrid import rrf
 from app.schemas import Health, Mode, QueryText, SearchResponse, SearchResult
+from app.vectordb import open_index, table_name
 
 HYBRID_DEPTH = 100
 """Hybrid mode fuses the top 100 of each list, as the eval does."""
@@ -28,19 +38,19 @@ Hit = tuple[Doc, float]
 
 
 class Searcher:
-    """The corpus, the BM25 index and the dense embeddings, loaded once."""
+    """The corpus, the BM25 index and the dense index (in memory or pgvector), loaded once."""
 
     def __init__(
         self,
         docs: Sequence[Doc],
         bm25: BM25Index,
-        matrix: NDArray[np.floating],
+        dense: DenseIndex,
         model: ModelName,
         encoder: Encoder,
     ) -> None:
         self._docs = docs
         self._bm25 = bm25
-        self._matrix = matrix
+        self._dense = dense
         self._model = model
         self._encoder = encoder
 
@@ -50,8 +60,8 @@ class Searcher:
             return self._hits(*self._bm25.search(query, k))
         query_vec = embed_query(query, self._model, self._encoder)
         if mode == "dense":
-            return self._hits(*search(self._matrix, query_vec, k))
-        dense, _ = search(self._matrix, query_vec, HYBRID_DEPTH)
+            return self._hits(*self._dense.search(query_vec, k))
+        dense, _ = self._dense.search(query_vec, HYBRID_DEPTH)
         lexical, _ = self._bm25.search(query, HYBRID_DEPTH)
         # Corpus positions serve as RRF's ids. Dense goes first, so it wins RRF ties
         # (decision 2026-12-07, the same order as the eval's hybrid row).
@@ -66,18 +76,19 @@ def load_searcher(
     settings: Settings, make_encoder: Callable[[ModelName], Encoder] = SentenceEncoder
 ) -> Searcher:
     """Load what the selection file names, only the chosen model, and warm it up."""
-    if settings.dense_backend != "numpy":
-        raise RuntimeError(
-            f"DENSE_BACKEND={settings.dense_backend} is not available yet (slice 5): "
-            "set DENSE_BACKEND=numpy"
-        )
     selection = Selection.load(settings.selection_path)
+    model = selection.dense_model
+    dense: DenseIndex = (
+        open_index(settings.database_url, table_name(model))
+        if settings.dense_backend == "pgvector"
+        else MatrixIndex(load_embeddings(settings.index_dir / f"dense_{model}"))
+    )
     searcher = Searcher(
         load_corpus(settings.prepared_dir / "corpus.jsonl"),
         BM25Index.load(settings.index_dir / f"bm25_{selection.bm25_variant}"),
-        load_embeddings(settings.index_dir / f"dense_{selection.dense_model}"),
-        selection.dense_model,
-        make_encoder(selection.dense_model),
+        dense,
+        model,
+        make_encoder(model),
     )
     searcher.search("разогрев", 1, "hybrid")  # a model's first query is slow; not a user's
     return searcher
