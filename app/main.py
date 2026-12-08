@@ -1,6 +1,7 @@
-"""The search service: GET /health and GET /search over the corpus in three modes.
+"""The search service: GET /health, GET /search over the corpus in three modes, and GET /similar
+for the intent of a Part B phrase.
 
-Run: uv run uvicorn app.main:app   (needs data/selection.json with its thresholds, from
+Run: uv run uvicorn app.main:app   (needs data/selection.json with its thresholds and kNN k, from
 evals.run_eval, and, with the default DENSE_BACKEND=pgvector, the database from
 `docker compose up -d`)
 Docs: http://127.0.0.1:8000/docs
@@ -30,7 +31,16 @@ from app.dense import (
     load_embeddings,
 )
 from app.hybrid import rrf
-from app.schemas import Health, Mode, QueryText, SearchResponse, SearchResult
+from app.knn import KnnClassifier, load_phrases, massive_path, phrase_index_dir
+from app.schemas import (
+    Health,
+    Mode,
+    Neighbor,
+    QueryText,
+    SearchResponse,
+    SearchResult,
+    SimilarResponse,
+)
 from app.vectordb import open_index, table_name
 
 HYBRID_DEPTH = 100
@@ -64,6 +74,11 @@ class Searcher:
         self._dense = dense
         self._model = model
         self._encoder = encoder
+
+    @property
+    def encoder(self) -> Encoder:
+        """The loaded model, which /similar shares: the service loads it only once."""
+        return self._encoder
 
     def search(self, query: str, k: int, mode: Mode) -> Results:
         """The k best documents and their scores (BM25, cosine or RRF), best first."""
@@ -110,6 +125,16 @@ def load_thresholds(selection_path: Path) -> Thresholds:
     return thresholds
 
 
+def load_knn_k(selection_path: Path) -> int:
+    k = Selection.load(selection_path).knn_k
+    if k is None:
+        raise RuntimeError(
+            f"{selection_path} has no knn_k. Run `uv run python -m evals.part_b` first: "
+            "it picks the k of /similar on the validation phrases."
+        )
+    return k
+
+
 def load_searcher(
     settings: Settings, make_encoder: Callable[[ModelName], Encoder] = SentenceEncoder
 ) -> Searcher:
@@ -132,11 +157,27 @@ def load_searcher(
     return searcher
 
 
+def load_classifier(settings: Settings, k: int, encoder: Encoder) -> KnnClassifier:
+    """The train phrases and their embeddings for the selected model, with the given encoder."""
+    model = Selection.load(settings.selection_path).dense_model
+    return KnnClassifier(
+        load_phrases(massive_path("train", settings.prepared_dir)),
+        load_embeddings(phrase_index_dir(model, settings.index_dir)),
+        k,
+        model,
+        encoder,
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
-    app.state.thresholds = load_thresholds(settings.selection_path)  # before the slow loading
-    app.state.searcher = load_searcher(settings)
+    # The selection file's checks come before the slow loading.
+    app.state.thresholds = load_thresholds(settings.selection_path)
+    knn_k = load_knn_k(settings.selection_path)
+    searcher = load_searcher(settings)
+    app.state.searcher = searcher
+    app.state.classifier = load_classifier(settings, knn_k, searcher.encoder)
     yield
 
 
@@ -151,6 +192,11 @@ def get_searcher(request: Request) -> Searcher:
 def get_thresholds(request: Request) -> Thresholds:
     thresholds: Thresholds = request.app.state.thresholds
     return thresholds
+
+
+def get_classifier(request: Request) -> KnnClassifier:
+    classifier: KnnClassifier = request.app.state.classifier
+    return classifier
 
 
 @app.get("/health")
@@ -178,5 +224,20 @@ def search_corpus(
         mode=mode,
         found=found,
         results=results if found else [],
+        took_ms=round(1000 * (time.perf_counter() - start), 2),
+    )
+
+
+@app.get("/similar")
+def similar_phrases(
+    q: Annotated[QueryText, Query(description="A phrase; trimmed, must not be empty")],
+    classifier: Annotated[KnnClassifier, Depends(get_classifier)],
+) -> SimilarResponse:
+    start = time.perf_counter()
+    intent, neighbors = classifier.classify(q)
+    return SimilarResponse(
+        query=q,
+        intent=intent,
+        neighbors=[Neighbor(text=p.text, intent=p.intent, score=s) for p, s in neighbors],
         took_ms=round(1000 * (time.perf_counter() - start), 2),
     )

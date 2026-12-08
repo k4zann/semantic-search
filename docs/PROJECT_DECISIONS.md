@@ -125,3 +125,14 @@ Quantization, UMAP and Bitext are out of scope.
 - `evals.run_eval` runs the threshold analysis at the end, as D10 says. `uv run python -m evals.thresholds` reruns only the analysis, from the variant and model already in `data/selection.json`.
 - New dependency: `matplotlib` (3.11.2) for the histograms.
 **Why.** "The top-1 dense cosine" could mean the best cosine in the whole corpus (the same number dense mode uses), or the cosine of hybrid's own #1 paragraph. The second one judges the paragraph hybrid actually shows first, and it costs no extra query: RRF's #1 is always in the dense top 100, because a paragraph only BM25 found scores at most 1/61, dense's #1 scores at least that, and dense wins RRF ties. A cosine means the same thing for every question, while the top RRF score depends only on ranks, so dense is the safer side of a tie, and it's the expected winner anyway. The separate command lets the threshold work be redone in under a minute instead of rerunning the whole eval. The student's call, asked during task 6.1.
+
+### 2026-12-08 · Slice 7: `/similar`, how Part B runs, the stacked branch
+**Decision.**
+- `GET /similar?q=…` returns `{query, intent, neighbors[{text, intent, score}], took_ms}`: exactly k neighbours, best first, `score` = cosine. `q` follows `/search`'s rules (trimmed, empty → 422). There is no `k`, `mode` or threshold parameter.
+- k comes from `knn_k` in `data/selection.json`: the k chosen on validation for Part A's winning model, the one the service loads. The service refuses to start without it and names `uv run python -m evals.part_b`.
+- `/similar` searches the 11,514 train phrases in memory, from the `.npy` that `data.build_index` saves. No pgvector table.
+- `evals.part_b` runs at the end of `evals.run_eval`, after the thresholds, and on its own: `uv run python -m evals.part_b`. Each run saves `evals/results/part_b/<date-time>.json`. Per model, the record has validation accuracy for every k, the chosen k, the test accuracy and every test phrase's prediction.
+- `data.build_index --part-b-only` encodes only the MASSIVE train phrases, with both models. Without the flag, `build_index` does everything, Part B included.
+- The `slice-7-part-b` branch is stacked on `slice-6-threshold`, because PR #6 wasn't merged yet. Its PR targets `slice-6-threshold` and is retargeted to `main` once #6 merges.
+
+**Why.** The shape is the 2026-12-05 API contract. One model in the service means one k. 11,514 × 1024 floats is 47 MB, and searching them takes milliseconds, so a table would only add a migration. Running Part B alone skips the Part A table and the thresholds, as `evals.thresholds` does in slice 6. With `--part-b-only`, the slice check doesn't re-encode the corpus, so Part A's indexing times and tables don't change. Slice 7 edits the same files as slice 6 (`Selection`, the service's startup), so branching from `main` would mean conflicts. The student's call, asked during task 7.1.

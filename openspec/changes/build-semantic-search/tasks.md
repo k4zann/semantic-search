@@ -50,7 +50,7 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 
 ## 7. Slice 7 — Part B: `/similar` and kNN accuracy
 
-- [ ] 7.1 [Claude] Branch `slice-7-part-b`; MASSIVE ru download (pinned) in `prepare`, train-phrase embeddings for both models in `build_index`, `evals/part_b.py` (validation accuracy per k per model, test once at the chosen k, k into `selection.json`), the `/similar` endpoint; verify tests with fakes and an API test for `/similar`
+- [x] 7.1 [Claude] Branch `slice-7-part-b`; MASSIVE ru download (pinned) in `prepare`, train-phrase embeddings for both models in `build_index`, `evals/part_b.py` (validation accuracy per k per model, test once at the chosen k, k into `selection.json`), the `/similar` endpoint; verify tests with fakes and an API test for `/similar`
 - [ ] 7.2 [Claude] Stubs, failing tests and task cards for 7.3–7.4; verify they fail only with `NotImplementedError`
 - [ ] 7.3 [Student] `vote(neighbor_intents, neighbor_scores)`: majority, tie by higher summed cosine, then alphabetical; verify `tests/test_knn.py::test_vote*` passes
 - [ ] 7.4 [Student] `choose_k(val_accuracy_by_k)`: highest validation accuracy from the fixed grid, smaller k on a tie; verify `tests/test_knn.py` passes

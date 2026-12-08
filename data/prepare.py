@@ -4,16 +4,20 @@ Run: uv run python -m data.prepare
 """
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app.knn import SPLITS, Phrase, Split, massive_path
 from app.paths import PREPARED_DIR
 from data.sampling import SEED, Sample, build_sample
 
 RUBQ_REPO = "mteb/RuBQRetrieval"
 RUBQ_REVISION = "807ad9cf7faa4a35149a8c26d9f4033547aa9a19"
+MASSIVE_REPO = "mteb/amazon_massive_intent"
+MASSIVE_REVISION = "940fd47a81eaa7f2cc7b129674d945d618ac38c2"
+"""MASSIVE ru-RU (Part B). Its `label` field is the intent, e.g. "alarm_set"."""
 
 
 @dataclass(frozen=True)
@@ -123,12 +127,49 @@ def write_part_a(
     return sample
 
 
+def load_massive() -> dict[Split, list[Phrase]]:
+    """Download MASSIVE ru-RU (train, validation, test) from the pinned Hub revision."""
+    from datasets import load_dataset
+
+    return {
+        split: [
+            Phrase(r["text"], r["label"])
+            for r in load_dataset(MASSIVE_REPO, "ru", split=split, revision=MASSIVE_REVISION)
+        ]
+        for split in SPLITS
+    }
+
+
+def write_part_b(
+    splits: Mapping[Split, Sequence[Phrase]], out_dir: Path = PREPARED_DIR
+) -> dict[Split, int]:
+    """Write massive_<split>.jsonl for every split, in dataset order; return the row counts.
+
+    Raises ValueError, before writing anything, if a row has an empty text or intent.
+    """
+    for split, phrases in splits.items():
+        for i, p in enumerate(phrases):
+            if not p.text.strip() or not p.intent.strip():
+                raise ValueError(f"{split} row {i} has an empty text or intent: {p}")
+    for split, phrases in splits.items():
+        write_jsonl(
+            massive_path(split, out_dir), ({"text": p.text, "intent": p.intent} for p in phrases)
+        )
+    return {split: len(phrases) for split, phrases in splits.items()}
+
+
 def main() -> None:
     sample = write_part_a(load_rubq())
     print(
         f"Part A: {len(sample.eval_query_ids)} eval questions, "
         f"{len(sample.unanswerable_ids)} unanswerable, {len(sample.corpus_ids)} paragraphs "
         f"-> {PREPARED_DIR}/"
+    )
+    sizes = write_part_b(load_massive())
+    print(
+        "Part B: "
+        + ", ".join(f"{n} {split}" for split, n in sizes.items())
+        + f" phrases -> {PREPARED_DIR}/"
     )
 
 

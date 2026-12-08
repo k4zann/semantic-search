@@ -1,7 +1,17 @@
 import json
 from pathlib import Path
 
-from data.prepare import Paragraph, Question, RubqData, build_relevant, write_part_a
+import pytest
+
+from app.knn import Phrase, Split, load_phrases
+from data.prepare import (
+    Paragraph,
+    Question,
+    RubqData,
+    build_relevant,
+    write_part_a,
+    write_part_b,
+)
 from data.sampling import Sample
 
 
@@ -58,3 +68,48 @@ def test_write_part_a_is_byte_identical_on_rerun(tmp_path: Path) -> None:
 def test_write_part_a_keeps_cyrillic_readable(tmp_path: Path) -> None:
     write_part_a(_data(), tmp_path, sampler=_fake_sampler)
     assert "текст" in (tmp_path / "corpus.jsonl").read_text(encoding="utf-8")
+
+
+# --- Part B: MASSIVE ru-RU ---------------------------------------------------------------
+
+MASSIVE: dict[Split, list[Phrase]] = {
+    "train": [
+        Phrase("разбуди меня в девять утра", "alarm_set"),
+        Phrase("включи свет", "iot_hue_lighton"),
+        Phrase("поставь будильник", "alarm_set"),
+    ],
+    "validation": [Phrase("выключи свет пожалуйста", "iot_hue_lightoff")],
+    "test": [Phrase("тише", "audio_volume_mute"), Phrase("какая погода", "weather_query")],
+}
+
+
+def test_write_part_b_writes_every_split_in_dataset_order(tmp_path: Path) -> None:
+    sizes = write_part_b(MASSIVE, tmp_path)
+    assert sizes == {"train": 3, "validation": 1, "test": 2}
+    assert _read(tmp_path / "massive_train.jsonl") == [
+        {"text": "разбуди меня в девять утра", "intent": "alarm_set"},
+        {"text": "включи свет", "intent": "iot_hue_lighton"},
+        {"text": "поставь будильник", "intent": "alarm_set"},
+    ]
+    for split, phrases in MASSIVE.items():
+        assert load_phrases(tmp_path / f"massive_{split}.jsonl") == phrases
+
+
+def test_write_part_b_is_byte_identical_on_rerun_and_keeps_cyrillic_readable(
+    tmp_path: Path,
+) -> None:
+    write_part_b(MASSIVE, tmp_path / "a")
+    write_part_b(MASSIVE, tmp_path / "b")
+    for split in MASSIVE:
+        name = f"massive_{split}.jsonl"
+        assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
+    assert "будильник" in (tmp_path / "a" / "massive_train.jsonl").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("bad", [Phrase("  ", "alarm_set"), Phrase("тише", "")])
+def test_write_part_b_rejects_an_empty_text_or_intent_before_writing(
+    tmp_path: Path, bad: Phrase
+) -> None:
+    with pytest.raises(ValueError, match="test row 1"):
+        write_part_b({**MASSIVE, "test": [MASSIVE["test"][0], bad]}, tmp_path)
+    assert list(tmp_path.iterdir()) == []
