@@ -47,7 +47,20 @@ def vote(neighbor_intents: Sequence[str], neighbor_scores: Sequence[float]) -> s
     neighbours doesn't matter. Raises ValueError if there are no neighbours or the two lists
     differ in length.
     """
-    raise NotImplementedError("task 7.3: see docs/tasks/7.3-vote.md")
+    if not neighbor_intents or len(neighbor_intents) != len(neighbor_scores):
+        raise ValueError(
+            f"need at least one neighbour and one score per neighbour, got "
+            f"{len(neighbor_intents)} intents and {len(neighbor_scores)} scores"
+        )
+
+    votes: dict[str, int] = {}
+    cosine_sums: dict[str, float] = {}
+    for intent, score in zip(neighbor_intents, neighbor_scores):
+        votes[intent] = votes.get(intent, 0) + 1
+        cosine_sums[intent] = cosine_sums.get(intent, 0.0) + score
+
+    # Most votes, then the highest summed cosine, then the alphabetically first name.
+    return min(votes, key=lambda intent: (-votes[intent], -cosine_sums[intent], intent))
 
 
 # --- STUDENT TASK 7.4 -----------------------------------------------------------------------

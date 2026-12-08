@@ -181,6 +181,13 @@ def test_vote_with_one_neighbour() -> None:
 
 
 @pytest.mark.student
+def test_vote_tie_with_negative_cosines() -> None:
+    # A cosine can be below 0. In a 2-2 tie, a sum of 0.0 still beats 0.25 - 0.5 = -0.25.
+    intents = ["alarm_set", "alarm_set", "weather_query", "weather_query"]
+    assert vote(intents, [0.25, -0.5, 0.0, 0.0]) == "weather_query"
+
+
+@pytest.mark.student
 @pytest.mark.parametrize(
     ("intents", "scores", "expected"),
     [
