@@ -1,4 +1,5 @@
-"""Run every retrieval approach over the same questions and corpus, print and save the table.
+"""Run every retrieval approach over the same questions and corpus, print and save the table
+and the error slices (where the best BM25 row beats the best dense row, and the other way round).
 
 Run: uv run python -m evals.run_eval   (also writes data/selection.json for the service, then
 runs evals.thresholds, which needs the database with the default DENSE_BACKEND=pgvector, and
@@ -43,6 +44,10 @@ BM25_NAMES: dict[Variant, str] = {
     "lemma": "BM25 + pymorphy3",
 }
 METRICS = ["recall@1", "recall@5", "recall@20", "mrr@10", "ndcg@10"]
+SLICE_SIZE = 5
+"""Questions per side in the error slices."""
+SLICE_TEXT_CHARS = 120
+"""How much of the relevant paragraph an error slice shows. RuBQ paragraphs have no titles."""
 
 
 class Retriever(Protocol):
@@ -168,6 +173,83 @@ def selection_for(best_bm25: Run, best_dense: Run) -> Selection:
     return Selection(bm25_variant=variant, dense_model=model)
 
 
+def reciprocal_rank(rank: int | None) -> float:
+    """1 / rank, or 0 when no relevant document is in the top DEPTH."""
+    return 0.0 if rank is None else 1 / rank
+
+
+def biggest_wins(
+    winner_ranks: Sequence[int | None], loser_ranks: Sequence[int | None], n: int = SLICE_SIZE
+) -> list[int]:
+    """Positions of the n questions where `winner` beats `loser` by the largest reciprocal-rank
+    difference, largest first. Equal differences keep question order; a draw is no win."""
+    diffs = [
+        reciprocal_rank(w) - reciprocal_rank(lo)
+        for w, lo in zip(winner_ranks, loser_ranks, strict=True)
+    ]
+    order = sorted(range(len(diffs)), key=lambda i: -diffs[i])  # stable: question order
+    return [i for i in order if diffs[i] > 0][:n]
+
+
+SliceRow = dict[str, Any]
+
+
+def error_slices(
+    bm25: Run, dense: Run, queries: Sequence[EvalQuery], docs: Sequence[Doc], n: int = SLICE_SIZE
+) -> dict[str, list[SliceRow]]:
+    """The n questions where BM25 beats dense the most by reciprocal rank, and the n where dense
+    beats BM25 the most, each with both ranks and the relevant paragraph the winner ranked."""
+    text_of = {d.id: d.text for d in docs}
+    ranks = {"bm25": first_ranks(bm25, queries), "dense": first_ranks(dense, queries)}
+
+    def row(i: int, winner: Run, winner_ranks: Sequence[int | None]) -> SliceRow:
+        rank = winner_ranks[i]
+        assert rank is not None  # a win needs a relevant document in the winner's list
+        relevant = winner.rankings[i][rank - 1]
+        return {
+            "id": queries[i].id,
+            "question": queries[i].text,
+            "bm25_rank": ranks["bm25"][i],
+            "dense_rank": ranks["dense"][i],
+            "relevant_id": relevant,
+            "relevant_start": text_of[relevant][:SLICE_TEXT_CHARS],
+        }
+
+    return {
+        "bm25_wins": [
+            row(i, bm25, ranks["bm25"]) for i in biggest_wins(ranks["bm25"], ranks["dense"], n)
+        ],
+        "dense_wins": [
+            row(i, dense, ranks["dense"]) for i in biggest_wins(ranks["dense"], ranks["bm25"], n)
+        ],
+    }
+
+
+def format_slices(slices: dict[str, list[SliceRow]]) -> str:
+    titles = {
+        "bm25_wins": "BM25 beats dense by the most (reciprocal rank):",
+        "dense_wins": "Dense beats BM25 by the most (reciprocal rank):",
+    }
+    lines: list[str] = []
+    for key, title in titles.items():
+        lines += [
+            title,
+            "| Question | BM25 rank | dense rank | Relevant paragraph (start) |",
+            "| --- | --- | --- | --- |",
+        ]
+        for r in slices[key]:
+            cells = [
+                r["question"],
+                *("—" if r[k] is None else str(r[k]) for k in ("bm25_rank", "dense_rank")),
+                f"{r['relevant_id']}: {r['relevant_start']}",
+            ]
+            lines.append(
+                "| " + " | ".join(c.replace("|", "/").replace("\n", " ") for c in cells) + " |"
+            )
+        lines.append("")
+    return "\n".join(lines).rstrip()
+
+
 def format_table(rows: Sequence[Row]) -> str:
     header = ["Approach", *METRICS, "ms/query", "indexing, s"]
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
@@ -216,6 +298,9 @@ def main() -> None:
 
     print()
     print(format_table(rows))
+    slices = error_slices(best_bm25, best_dense, queries, docs)
+    print(f"\nError slices, {best_bm25.name} vs {best_dense.name}:\n")
+    print(format_slices(slices))
     record = {
         "seed": SEED,
         "n_queries": len(queries),
@@ -225,6 +310,7 @@ def main() -> None:
         "models": MODELS,
         "max_seq_length": MAX_SEQ_LENGTH,
         "hybrid_of": [run.name for run in sources],
+        "error_slices": {"bm25": best_bm25.name, "dense": best_dense.name, **slices},
         "rows": [
             {
                 "name": run.name,
