@@ -60,7 +60,7 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 
 - [x] 8.1 [Claude] Branch `slice-8-readme`; error-slice selection in `run_eval` (5 biggest reciprocal-rank wins each way, with question, both ranks and relevant title); verify a test with fake per-question ranks
 - [x] 8.2 [Claude] Russian README outline: the 5 commands, the comparison and Part B tables from the run file, models with dimensions and indexing times, histograms with thresholds and rates, deviations from the brief; verify every brief checklist item has a section
-- [ ] 8.3 [Student] Write the error-slice explanations (5 + 5, what each group has in common) in Russian; verify by Claude's review
+- [x] 8.3 [Student] Write the error-slice explanations (5 + 5, what each group has in common) in Russian; verify by Claude's review
 - [ ] 8.4 [Student] Write the kNN vs task-1 Gemini classifier comparison (accuracy, speed, cost, labelled data) and the RAG recommendation with reasons, in Russian; verify by Claude's review
 - [ ] 8.5 [Claude] From-scratch check: clone into a temporary folder, run the 5 commands, confirm the table, `selection.json` and a working service appear and `git status` stays clean; commit and open the PR
 
