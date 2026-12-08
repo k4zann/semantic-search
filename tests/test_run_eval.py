@@ -5,10 +5,13 @@ from pathlib import Path
 import pytest
 
 from app.config import Selection
-from app.corpus import EvalQuery
+from app.corpus import Doc, EvalQuery
 from evals.run_eval import (
     Run,
     best_by_mrr,
+    biggest_wins,
+    error_slices,
+    format_slices,
     format_table,
     fuse_runs,
     run_retriever,
@@ -118,3 +121,58 @@ def test_score_uses_first_relevant_ranks() -> None:
     assert metrics["recall@1"] == 0.0
     assert metrics["recall@5"] == 1.0
     assert metrics["mrr@10"] == pytest.approx(0.5)
+
+
+# --- Error slices: where BM25 beats dense and the other way round (task 8.1) ---------------
+
+
+def test_biggest_wins_orders_by_reciprocal_rank_difference() -> None:
+    # question:      0     1     2     3     4     5
+    bm25_ranks = [1, None, 2, 1, 3, 1]
+    dense_ranks = [2, 1, None, 1, None, 4]
+    # BM25 RR - dense RR: 0.5, -1, 0.5, 0, 1/3, 0.75 (a rank not in the top 100 counts as 0)
+    assert biggest_wins(bm25_ranks, dense_ranks, n=3) == [5, 0, 2]  # equal 0.5s: question order
+    assert biggest_wins(bm25_ranks, dense_ranks, n=10) == [5, 0, 2, 4]  # only real wins
+    assert biggest_wins(dense_ranks, bm25_ranks, n=5) == [1]  # a draw (question 3) is no win
+
+
+def test_error_slices_list_the_question_both_ranks_and_the_relevant_paragraph() -> None:
+    docs = [
+        Doc("p1", "", "Багдад стоит на реке Тигр. " * 10),
+        Doc("p2", "", "Волга"),
+        Doc("p3", "", "x"),
+    ]
+    queries = [
+        EvalQuery("q1", "На какой реке стоит Багдад?", frozenset({"p1"})),
+        EvalQuery("q2", "Самая длинная река Европы?", frozenset({"p2"})),
+    ]
+    bm25 = Run("BM25 + snowball", [["p1", "p3"], ["p3", "p1"]], 0.0, 0.0)  # q1 rank 1, q2 miss
+    dense = Run("dense bge-m3", [["p3", "p1"], ["p2", "p3"]], 0.0, 0.0)  # q1 rank 2, q2 rank 1
+    slices = error_slices(bm25, dense, queries, docs)
+    assert slices == {
+        "bm25_wins": [
+            {
+                "id": "q1",
+                "question": "На какой реке стоит Багдад?",
+                "bm25_rank": 1,
+                "dense_rank": 2,
+                "relevant_id": "p1",
+                "relevant_start": docs[0].text[:120],
+            }
+        ],
+        "dense_wins": [
+            {
+                "id": "q2",
+                "question": "Самая длинная река Европы?",
+                "bm25_rank": None,
+                "dense_rank": 1,
+                "relevant_id": "p2",  # the relevant paragraph the winner ranked
+                "relevant_start": "Волга",
+            }
+        ],
+    }
+    lines = format_slices(slices).splitlines()
+    assert "| На какой реке стоит Багдад? | 1 | 2 | p1: Багдад стоит" in lines[3]
+    assert any(
+        line.startswith("| Самая длинная река Европы? | — | 1 | p2: Волга |") for line in lines
+    )

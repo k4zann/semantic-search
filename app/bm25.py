@@ -24,6 +24,9 @@ VARIANTS: tuple[Variant, ...] = ("raw", "stem", "lemma")
 
 # Letters and digits, including Cyrillic. \w also matches "_", which is not part of a word here.
 _WORDS = re.compile(r"[^\W_]+")
+# Wikipedia marks stress with U+0301 COMBINING ACUTE ACCENT ("Ри́хтер"). It is not a letter, so
+# without removing it first the word would split in two.
+_STRESS = "\u0301"
 _STEMMER = snowballstemmer.stemmer("russian")
 _MORPH = pymorphy3.MorphAnalyzer()
 
@@ -37,14 +40,14 @@ def _lemma(word: str) -> str:
 def tokenize(text: str, variant: Variant) -> list[str]:
     """Normalize text into tokens.
 
-    All variants: lowercase, treat every punctuation character as a separator, split into
-    words (letters and digits). Then:
+    All variants: lowercase, drop stress marks, treat every punctuation character as a
+    separator, split into words (letters and digits). Then:
       - "raw":   keep the words as they are
       - "stem":  replace each word by its Russian Snowball stem   (реке -> рек)
       - "lemma": replace each word by its pymorphy3 normal form   (реке -> река)
     Queries and documents must go through the same variant.
     """
-    words = _WORDS.findall(text.lower())
+    words = _WORDS.findall(text.lower().replace(_STRESS, ""))
     if variant == "raw":
         return words
     if variant == "stem":

@@ -35,6 +35,13 @@ def test_empty_and_punctuation_only_give_no_tokens(variant) -> None:  # type: ig
     assert tokenize(" ... — !? ", variant) == []
 
 
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_stress_mark_does_not_split_a_word(variant) -> None:  # type: ignore[no-untyped-def]
+    # Wikipedia marks stress with U+0301 COMBINING ACUTE ACCENT: "Ри́хтер" = "Ри" + U+0301 + "хтер".
+    assert tokenize("Ри́хтер", variant) == tokenize("Рихтер", variant)
+    assert len(tokenize("Ри́хтер", variant)) == 1
+
+
 def test_raw_keeps_word_forms_apart() -> None:
     assert tokenize("реке", "raw") != tokenize("река", "raw")
 
