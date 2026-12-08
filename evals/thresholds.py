@@ -76,7 +76,23 @@ def choose_threshold(answerable: Sequence[float], unanswerable: Sequence[float])
     gap (true − false) wins; on an equal gap, the lower threshold. Raises ValueError if either
     group is empty.
     """
-    raise NotImplementedError("task 6.3: see docs/tasks/6.3-choose-threshold.md")
+    if len(answerable) == 0 or len(unanswerable) == 0:
+        raise ValueError("the groups can't be empty")
+
+    candidates = sorted(set(answerable) | set(unanswerable))
+
+    best: Choice | None = None
+    for t in candidates:
+        choice = Choice(
+            threshold=t,
+            true_refusal=sum(1 for u in unanswerable if u < t) / len(unanswerable),
+            false_refusal=sum(1 for a in answerable if a < t) / len(answerable),
+        )
+        if best is None or choice.gap > best.gap:
+            best = choice
+
+    assert best is not None  # both groups are non-empty, so there is at least one candidate
+    return best
 
 
 # --- STUDENT TASK 6.4 -----------------------------------------------------------------------
