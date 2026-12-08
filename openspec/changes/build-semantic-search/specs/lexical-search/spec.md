@@ -5,10 +5,14 @@ Word-based retrieval over the Part A corpus: a text normalization pipeline in th
 ## ADDED Requirements
 
 ### Requirement: Text normalization variants
-Text SHALL be lowercased and stripped of punctuation, then split into tokens, in one of three variants: raw (no further change), stemmed (each token reduced to its stem) and lemmatized (each token reduced to its dictionary form). Queries and documents SHALL go through the same variant.
+Text SHALL be lowercased and stripped of stress marks (U+0301) and punctuation, then split into tokens, in one of three variants: raw (no further change), stemmed (each token reduced to its stem) and lemmatized (each token reduced to its dictionary form). Queries and documents SHALL go through the same variant.
 
 #### Scenario: Case and punctuation do not matter
 - **WHEN** "Багдад." and "багдад" are normalized in any variant
+- **THEN** both produce the same single token
+
+#### Scenario: A stress mark does not split a word
+- **WHEN** "Ри́хтер" (with U+0301 COMBINING ACUTE ACCENT, as Wikipedia writes it) and "Рихтер" are normalized in any variant
 - **THEN** both produce the same single token
 
 #### Scenario: Word forms merge after stemming or lemmatization
