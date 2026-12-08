@@ -73,7 +73,10 @@ def choose_k(val_accuracy_by_k: Mapping[int, float]) -> int:
     validation split, from 0 to 1. Its keys may come in any order. Raises ValueError if it's
     empty.
     """
-    raise NotImplementedError("task 7.4: see docs/tasks/7.4-choose-k.md")
+    if not val_accuracy_by_k:
+        raise ValueError("val_accuracy_by_k is empty")
+
+    return min(val_accuracy_by_k, key=lambda k: (-val_accuracy_by_k[k], k))
 
 
 # --- Plumbing --------------------------------------------------------------------------------
