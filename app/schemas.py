@@ -29,3 +29,19 @@ class SearchResponse(BaseModel):
     found: bool
     results: list[SearchResult]
     took_ms: float
+
+
+class Neighbor(BaseModel):
+    text: str
+    intent: str
+    score: float
+    """Cosine similarity to the query phrase."""
+
+
+class SimilarResponse(BaseModel):
+    query: str
+    intent: str
+    """The kNN prediction: the majority intent of the neighbors."""
+    neighbors: list[Neighbor]
+    """The k train phrases that voted, best first."""
+    took_ms: float

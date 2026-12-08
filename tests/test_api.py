@@ -19,8 +19,19 @@ from app.bm25 import BM25Index
 from app.config import HybridSignal, Selection, Settings, Thresholds
 from app.corpus import Doc
 from app.dense import MatrixIndex, ModelName, embed_passages, save_embeddings
-from app.main import Searcher, app, get_searcher, get_thresholds, load_searcher
+from app.knn import KnnClassifier, embed_phrases, massive_path, phrase_index_dir
+from app.main import (
+    Searcher,
+    app,
+    get_classifier,
+    get_searcher,
+    get_thresholds,
+    load_classifier,
+    load_searcher,
+)
 from app.schemas import Mode
+from data.prepare import write_part_b
+from tests import test_knn
 
 KEYWORDS = ["кот", "река", "город"]
 
@@ -258,9 +269,13 @@ def test_hybrid_found_uses_the_selected_signal(
 
 
 def write_data(
-    root: Path, model: ModelName = "e5-small", thresholds: Thresholds | None = FOUND_ALL
+    root: Path,
+    model: ModelName = "e5-small",
+    thresholds: Thresholds | None = FOUND_ALL,
+    knn_k: int | None = 3,
 ) -> Settings:
-    """The tiny corpus, its BM25 "stem" index and its embeddings on disk, plus a selection."""
+    """The tiny corpus, its BM25 "stem" index and its embeddings on disk, the Part B train
+    phrases and their embeddings, plus a selection."""
     prepared, index = root / "prepared", root / "index"
     prepared.mkdir()
     with (prepared / "corpus.jsonl").open("w", encoding="utf-8") as f:
@@ -269,8 +284,16 @@ def write_data(
     (index / "bm25_stem").mkdir(parents=True)
     BM25Index.build(TEXTS, "stem").save(index / "bm25_stem")
     save_embeddings(index / f"dense_{model}", embed_passages(TEXTS, model, FakeEncoder()))
+    write_part_b({"train": test_knn.PHRASES, "validation": [], "test": []}, prepared)
+    phrase_texts = [p.text for p in test_knn.PHRASES]
+    save_embeddings(
+        phrase_index_dir(model, index),
+        embed_phrases(phrase_texts, model, test_knn.FakeEncoder()),
+    )
     selection = root / "selection.json"
-    Selection(bm25_variant="stem", dense_model=model, thresholds=thresholds).save(selection)
+    Selection(bm25_variant="stem", dense_model=model, thresholds=thresholds, knn_k=knn_k).save(
+        selection
+    )
     return Settings(
         selection_path=selection, index_dir=index, prepared_dir=prepared, dense_backend="numpy"
     )
@@ -316,6 +339,20 @@ def test_service_refuses_to_start_without_thresholds(
     assert "uv run python -m evals.thresholds" in str(error.value)
 
 
+def test_service_refuses_to_start_without_knn_k(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = write_data(tmp_path, knn_k=None)  # a selection from before slice 7
+    monkeypatch.setenv("SELECTION_PATH", str(settings.selection_path))
+    monkeypatch.setenv("INDEX_DIR", str(settings.index_dir))
+    monkeypatch.setenv("PREPARED_DIR", str(settings.prepared_dir))
+    monkeypatch.setenv("DENSE_BACKEND", "numpy")
+    # Checked before the model loads, like the thresholds.
+    with pytest.raises(RuntimeError, match="no knn_k") as error, TestClient(app):
+        pass
+    assert "uv run python -m evals.part_b" in str(error.value)
+
+
 def test_dense_backend_defaults_to_pgvector(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DENSE_BACKEND", raising=False)
     assert Settings(_env_file=None).dense_backend == "pgvector"
@@ -347,3 +384,82 @@ def test_service_refuses_to_start_when_the_database_is_unreachable(
     message = str(error.value)
     assert "docker compose up -d" in message
     assert "s3cret" not in message  # the password never reaches logs
+
+
+# --- GET /similar: the intent of a Part B phrase ----------------------------------------------
+
+
+@pytest.fixture
+def similar() -> Iterator[Callable[[KnnClassifier], TestClient]]:
+    """A client whose /similar uses the given classifier, without loading anything from disk."""
+
+    def make(classifier: KnnClassifier) -> TestClient:
+        app.dependency_overrides[get_classifier] = lambda: classifier
+        return TestClient(app)
+
+    yield make
+    app.dependency_overrides.clear()
+
+
+def test_similar_returns_the_vote_and_exactly_k_neighbours_best_first(
+    similar: Callable[[KnnClassifier], TestClient],
+) -> None:
+    fake = test_knn.FakeVote()  # answers the last neighbour's intent: not the majority
+    client = similar(test_knn.make_classifier(k=3, vote_fn=fake))
+    response = client.get("/similar", params={"q": test_knn.QUERY})
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"query", "intent", "neighbors", "took_ms"}
+    assert body["query"] == test_knn.QUERY
+    assert body["intent"] == "alarm_query"  # whatever the vote says
+    assert [{"text": n["text"], "intent": n["intent"]} for n in body["neighbors"]] == [
+        {"text": p.text, "intent": p.intent} for p, _ in test_knn.QUERY_NEIGHBORS
+    ]
+    scores = [n["score"] for n in body["neighbors"]]
+    assert scores == pytest.approx([s for _, s in test_knn.QUERY_NEIGHBORS], abs=1e-6)
+    assert fake.calls == [([n["intent"] for n in body["neighbors"]], scores)]
+    assert 0 <= body["took_ms"] < 1000
+
+
+def test_similar_uses_the_tuned_k_and_has_no_k_parameter(
+    similar: Callable[[KnnClassifier], TestClient],
+) -> None:
+    client = similar(test_knn.make_classifier(k=2, vote_fn=test_knn.FakeVote()))
+    body = client.get("/similar", params={"q": test_knn.QUERY, "k": 5}).json()
+    assert len(body["neighbors"]) == 2
+
+
+def test_similar_trims_the_query(similar: Callable[[KnnClassifier], TestClient]) -> None:
+    client = similar(test_knn.make_classifier(vote_fn=test_knn.FakeVote()))
+    padded = client.get("/similar", params={"q": f"  {test_knn.QUERY}\t"}).json()
+    plain = client.get("/similar", params={"q": test_knn.QUERY}).json()
+    assert padded["query"] == test_knn.QUERY
+    assert padded["neighbors"] == plain["neighbors"]
+
+
+@pytest.mark.parametrize("params", [{}, {"q": ""}, {"q": "   "}], ids=["no q", "empty", "spaces"])
+def test_similar_rejects_an_empty_query(
+    similar: Callable[[KnnClassifier], TestClient], params: dict[str, str]
+) -> None:
+    client = similar(test_knn.make_classifier(vote_fn=test_knn.FakeVote()))
+    assert client.get("/similar", params=params).status_code == 422
+
+
+def test_startup_loads_the_selected_models_phrase_embeddings(tmp_path: Path) -> None:
+    settings = write_data(tmp_path, model="bge-m3")  # no massive_e5-small directory at all
+    encoder = test_knn.FakeEncoder()
+    neighbors = load_classifier(settings, 3, encoder).neighbors(test_knn.QUERY)
+    assert [p for p, _ in neighbors] == [p for p, _ in test_knn.QUERY_NEIGHBORS]
+    expected = [s for _, s in test_knn.QUERY_NEIGHBORS]
+    assert [s for _, s in neighbors] == pytest.approx(expected, abs=1e-6)
+    assert encoder.seen == [test_knn.QUERY]  # bge-m3: no prefix
+    assert massive_path("train", settings.prepared_dir).exists()
+
+
+@pytest.mark.student
+def test_similar_predicts_the_majority_intent(
+    similar: Callable[[KnnClassifier], TestClient],
+) -> None:
+    # The 3 nearest: alarm_set, alarm_set, alarm_query (task 7.3's vote).
+    body = similar(test_knn.make_classifier(k=3)).get("/similar", params={"q": test_knn.QUERY})
+    assert body.json()["intent"] == "alarm_set"

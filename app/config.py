@@ -46,11 +46,15 @@ class Thresholds(BaseModel):
 
 class Selection(BaseModel):
     """What the eval picked for the service: the best BM25 variant and dense model by MRR@10,
-    and the thresholds (None until evals.thresholds has run)."""
+    the thresholds (None until evals.thresholds has run) and /similar's k (None until
+    evals.part_b has run)."""
 
     bm25_variant: Variant
     dense_model: ModelName
     thresholds: Thresholds | None = None
+    knn_k: int | None = None
+    """How many nearest train phrases vote in /similar: the k chosen on the validation split
+    for dense_model."""
 
     def save(self, path: Path = SELECTION_PATH) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

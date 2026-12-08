@@ -1,7 +1,8 @@
-"""Build the search indexes from the prepared corpus.
+"""Build the search indexes from the prepared corpus, and the Part B train-phrase embeddings.
 
 Run: uv run python -m data.build_index                  (needs `docker compose up -d`)
      uv run python -m data.build_index --pgvector-only  (reload only the database tables)
+     uv run python -m data.build_index --part-b-only    (encode only the MASSIVE train phrases)
 """
 
 import argparse
@@ -22,6 +23,7 @@ from app.dense import (
     load_embeddings,
     save_embeddings,
 )
+from app.knn import Phrase, embed_phrases, load_phrases, massive_path, phrase_index_dir
 from app.paths import INDEX_DIR
 from app.vectordb import connect, load_table, table_name
 
@@ -62,6 +64,19 @@ def build_dense(
     return seconds
 
 
+def build_part_b(
+    phrases: Sequence[Phrase], model: ModelName, encoder: Encoder, out_dir: Path = INDEX_DIR
+) -> float:
+    """Encode the Part B train phrases once with one model and save them; return the seconds."""
+    start = time.perf_counter()
+    matrix = embed_phrases([p.text for p in phrases], model, encoder)
+    seconds = time.perf_counter() - start
+    directory = phrase_index_dir(model, out_dir)
+    save_embeddings(directory, matrix)
+    write_build_info(directory, seconds)
+    return seconds
+
+
 def load_pgvector(
     docs: list[Doc], database_url: str, index_dir: Path = INDEX_DIR
 ) -> dict[ModelName, float]:
@@ -78,20 +93,33 @@ def load_pgvector(
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument(
         "--pgvector-only",
         action="store_true",
         help="only reload the database tables from the saved embeddings (no re-encoding)",
     )
+    only.add_argument(
+        "--part-b-only",
+        action="store_true",
+        help="only encode the MASSIVE train phrases (Part B), with both models",
+    )
     args = parser.parse_args(argv)
     docs = load_corpus()
     if not args.pgvector_only:
-        for variant, secs in build_bm25(docs).items():
-            print(f"BM25 {variant}: {secs:.1f} s")
+        if not args.part_b_only:
+            for variant, secs in build_bm25(docs).items():
+                print(f"BM25 {variant}: {secs:.1f} s")
+        train = load_phrases(massive_path("train"))
         for model in MODELS:
             encoder = SentenceEncoder(model)
-            secs = build_dense(docs, model, encoder)
-            print(f"dense {model} on {encoder.device}: {secs:.1f} s")
+            if not args.part_b_only:
+                secs = build_dense(docs, model, encoder)
+                print(f"dense {model} on {encoder.device}: {secs:.1f} s")
+            secs = build_part_b(train, model, encoder)
+            print(f"Part B {model}: {len(train)} train phrases on {encoder.device}: {secs:.1f} s")
+    if args.part_b_only:
+        return
     try:
         loaded = load_pgvector(docs, Settings().database_url)
     except RuntimeError as error:

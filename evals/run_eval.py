@@ -1,7 +1,8 @@
 """Run every retrieval approach over the same questions and corpus, print and save the table.
 
 Run: uv run python -m evals.run_eval   (also writes data/selection.json for the service, then
-runs evals.thresholds, which needs the database with the default DENSE_BACKEND=pgvector)
+runs evals.thresholds, which needs the database with the default DENSE_BACKEND=pgvector, and
+evals.part_b, the Part B kNN accuracy)
 """
 
 import json
@@ -241,11 +242,14 @@ def main() -> None:
     selection_for(best_bm25, best_dense).save(SELECTION_PATH)
     print(f"saved: {SELECTION_PATH} (what the service uses)")
 
-    # Imported here: evals.thresholds imports save_run from this module.
+    # Imported here: evals.thresholds and evals.part_b import save_run from this module.
+    from evals.part_b import run as run_part_b
     from evals.thresholds import run as run_thresholds
 
     print()
     run_thresholds(Settings(selection_path=SELECTION_PATH))
+    print()
+    run_part_b(Settings(selection_path=SELECTION_PATH))
 
 
 if __name__ == "__main__":
