@@ -105,7 +105,7 @@ def pick_hybrid_signal(rrf: Choice, dense: Choice) -> HybridSignal:
     that same top-1 paragraph. The one with the higher gap wins; "dense" on an equal gap
     (decision 2026-12-08).
     """
-    raise NotImplementedError("task 6.4: see docs/tasks/6.4-hybrid-signal.md")
+    return "rrf" if rrf.gap > dense.gap else "dense"
 
 
 # --- Plumbing --------------------------------------------------------------------------------
