@@ -54,7 +54,7 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 - [x] 7.2 [Claude] Stubs, failing tests and task cards for 7.3–7.4; verify they fail only with `NotImplementedError`
 - [x] 7.3 [Student] `vote(neighbor_intents, neighbor_scores)`: majority, tie by higher summed cosine, then alphabetical; verify `tests/test_knn.py::test_vote*` passes
 - [x] 7.4 [Student] `choose_k(val_accuracy_by_k)`: highest validation accuracy from the fixed grid, smaller k on a tie; verify `tests/test_knn.py` passes
-- [ ] 7.5 [Claude] Check slice 7: split sizes 11,514 / 2,033 / 2,974; the eval prints the accuracy-vs-k table and one test accuracy per model; `/similar` returns an intent and exactly k neighbors; commit and open the PR
+- [x] 7.5 [Claude] Check slice 7: split sizes 11,514 / 2,033 / 2,974; the eval prints the accuracy-vs-k table and one test accuracy per model; `/similar` returns an intent and exactly k neighbors; commit and open the PR
 
 ## 8. Slice 8 — README and from-scratch run
 
