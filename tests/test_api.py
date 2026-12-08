@@ -454,3 +454,12 @@ def test_startup_loads_the_selected_models_phrase_embeddings(tmp_path: Path) -> 
     assert [s for _, s in neighbors] == pytest.approx(expected, abs=1e-6)
     assert encoder.seen == [test_knn.QUERY]  # bge-m3: no prefix
     assert massive_path("train", settings.prepared_dir).exists()
+
+
+@pytest.mark.student
+def test_similar_predicts_the_majority_intent(
+    similar: Callable[[KnnClassifier], TestClient],
+) -> None:
+    # The 3 nearest: alarm_set, alarm_set, alarm_query (task 7.3's vote).
+    body = similar(test_knn.make_classifier(k=3)).get("/similar", params={"q": test_knn.QUERY})
+    assert body.json()["intent"] == "alarm_set"

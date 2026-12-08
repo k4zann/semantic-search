@@ -6,12 +6,13 @@ and 7.4.
 """
 
 from collections.abc import Sequence
+from itertools import permutations
 
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from app.knn import K_GRID, KnnClassifier, Phrase, embed_phrases, nearest
+from app.knn import K_GRID, KnnClassifier, Phrase, choose_k, embed_phrases, nearest, vote
 
 WORDS = ["будильник", "свет", "музыку"]
 
@@ -131,3 +132,135 @@ def test_classify_returns_the_vote_over_exactly_the_k_neighbours() -> None:
     # The vote sees the neighbours' intents and cosines, best first, and decides alone.
     assert fake.calls == [([p.intent for p, _ in neighbors], [s for _, s in neighbors])]
     assert intent == "alarm_query"
+
+
+# --- STUDENT TASK 7.3: vote ------------------------------------------------------------------
+
+
+@pytest.mark.student
+def test_vote_majority_wins() -> None:
+    # The spec's example, k = 5. The two lone intents have the nearest neighbours and still lose.
+    intents = ["alarm_query", "alarm_set", "calendar_set", "alarm_set", "alarm_set"]
+    assert vote(intents, [0.95, 0.9, 0.88, 0.8, 0.7]) == "alarm_set"
+
+
+@pytest.mark.student
+def test_vote_counts_votes_before_cosines() -> None:
+    # 3 weak votes beat 2 strong ones: play_music's cosines add up to 1.97, alarm_set's to 0.6.
+    intents = ["play_music", "play_music", "alarm_set", "alarm_set", "alarm_set"]
+    assert vote(intents, [0.99, 0.98, 0.3, 0.2, 0.1]) == "alarm_set"
+
+
+@pytest.mark.student
+def test_vote_tie_goes_to_the_higher_summed_cosine() -> None:
+    # The spec's example, k = 4, 2 votes each: 0.75 + 0.75 beats 0.9 + 0.5. alarm_set has the
+    # single nearest neighbour, is seen first and comes first alphabetically, and still loses.
+    intents = ["alarm_set", "weather_query", "weather_query", "alarm_set"]
+    assert vote(intents, [0.9, 0.75, 0.75, 0.5]) == "weather_query"
+
+
+@pytest.mark.student
+def test_vote_only_the_tied_intents_compare_cosines() -> None:
+    # calendar_set's one neighbour has the highest cosine, but one vote can't join a 2-2 tie.
+    intents = ["calendar_set", "alarm_set", "alarm_set", "weather_query", "weather_query"]
+    assert vote(intents, [0.99, 0.5, 0.25, 0.5, 0.375]) == "weather_query"
+
+
+@pytest.mark.student
+def test_vote_equal_votes_and_sums_go_to_the_alphabetically_first() -> None:
+    # Both sums are exactly 1.0: quarters add up without rounding.
+    intents = ["weather_query", "alarm_set", "weather_query", "alarm_set"]
+    assert vote(intents, [0.75, 0.5, 0.25, 0.5]) == "alarm_set"
+    # Three intents, one vote each, equal cosines: neither the first nor the last seen wins.
+    assert vote(["weather_query", "alarm_query", "alarm_set"], [0.5, 0.5, 0.5]) == "alarm_query"
+
+
+@pytest.mark.student
+def test_vote_with_one_neighbour() -> None:
+    assert vote(["alarm_set"], [0.42]) == "alarm_set"
+
+
+@pytest.mark.student
+@pytest.mark.parametrize(
+    ("intents", "scores", "expected"),
+    [
+        (
+            ["alarm_set", "weather_query", "weather_query", "alarm_set"],
+            [0.9, 0.75, 0.75, 0.5],
+            "weather_query",
+        ),
+        (
+            ["weather_query", "alarm_set", "weather_query", "alarm_set"],
+            [0.75, 0.5, 0.25, 0.5],
+            "alarm_set",
+        ),
+    ],
+    ids=["tie by cosine", "tie by name"],
+)
+def test_vote_does_not_depend_on_the_order_of_the_neighbours(
+    intents: list[str], scores: list[float], expected: str
+) -> None:
+    for order in permutations(range(len(intents))):
+        assert vote([intents[i] for i in order], [scores[i] for i in order]) == expected
+
+
+@pytest.mark.student
+def test_vote_does_not_change_the_callers_lists() -> None:
+    intents, scores = ["b", "a", "b", "a"], [0.5, 0.75, 0.25, 0.5]
+    vote(intents, scores)
+    assert intents == ["b", "a", "b", "a"]
+    assert scores == [0.5, 0.75, 0.25, 0.5]
+
+
+@pytest.mark.student
+@pytest.mark.parametrize(
+    ("intents", "scores"),
+    [([], []), (["alarm_set"], []), (["alarm_set"], [0.5, 0.25])],
+    ids=["no neighbours", "no scores", "one score too many"],
+)
+def test_vote_rejects_no_neighbours_or_lists_of_different_lengths(
+    intents: list[str], scores: list[float]
+) -> None:
+    with pytest.raises(ValueError):
+        vote(intents, scores)
+
+
+# --- STUDENT TASK 7.4: choose_k --------------------------------------------------------------
+
+ACCURACY = {1: 0.80, 3: 0.83, 5: 0.86, 7: 0.85, 10: 0.84, 15: 0.84, 20: 0.82, 30: 0.81, 50: 0.79}
+TIED = {1: 0.80, 3: 0.83, 5: 0.85, 7: 0.86, 10: 0.86, 15: 0.85, 20: 0.84, 30: 0.82, 50: 0.79}
+"""7 and 10 share the best validation accuracy."""
+
+
+@pytest.mark.student
+def test_choose_k_picks_the_highest_validation_accuracy() -> None:
+    assert choose_k(ACCURACY) == 5
+
+
+@pytest.mark.student
+def test_choose_k_tie_goes_to_the_smaller_k() -> None:
+    assert choose_k(TIED) == 7
+
+
+@pytest.mark.student
+def test_choose_k_tie_goes_to_the_smaller_k_in_any_key_order() -> None:
+    backwards = dict(reversed(list(TIED.items())))  # 50, 30, 20, 15, 10, 7, ...
+    assert choose_k(backwards) == 7
+    shuffled = {k: TIED[k] for k in [10, 50, 1, 30, 7, 3, 20, 5, 15]}
+    assert choose_k(shuffled) == 7
+
+
+@pytest.mark.student
+def test_choose_k_all_equal_gives_the_smallest_k() -> None:
+    assert choose_k({k: 0.5 for k in reversed(K_GRID)}) == 1
+
+
+@pytest.mark.student
+def test_choose_k_can_pick_the_largest_k() -> None:
+    assert choose_k({k: k / 100 for k in K_GRID}) == 50
+
+
+@pytest.mark.student
+def test_choose_k_rejects_an_empty_dict() -> None:
+    with pytest.raises(ValueError):
+        choose_k({})
