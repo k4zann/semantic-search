@@ -1,6 +1,7 @@
 """Run every retrieval approach over the same questions and corpus, print and save the table.
 
-Run: uv run python -m evals.run_eval   (also writes data/selection.json for the service)
+Run: uv run python -m evals.run_eval   (also writes data/selection.json for the service, then
+runs evals.thresholds, which needs the database with the default DENSE_BACKEND=pgvector)
 """
 
 import json
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.bm25 import VARIANTS, BM25Index, Variant
-from app.config import Selection
+from app.config import Selection, Settings
 from app.corpus import Doc, EvalQuery, load_corpus, load_queries
 from app.dense import (
     MAX_SEQ_LENGTH,
@@ -239,6 +240,12 @@ def main() -> None:
     print(f"\nsaved: {save_run(record)}")
     selection_for(best_bm25, best_dense).save(SELECTION_PATH)
     print(f"saved: {SELECTION_PATH} (what the service uses)")
+
+    # Imported here: evals.thresholds imports save_run from this module.
+    from evals.thresholds import run as run_thresholds
+
+    print()
+    run_thresholds(Settings(selection_path=SELECTION_PATH))
 
 
 if __name__ == "__main__":

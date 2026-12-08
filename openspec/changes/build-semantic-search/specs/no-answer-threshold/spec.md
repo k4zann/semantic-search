@@ -12,7 +12,7 @@ For each signal, the analysis SHALL record the top-1 score of the 50 answerable 
 - **THEN** the chosen threshold is 0.83, which refuses 4 of 5 unanswerable and 0 of 5 answerable questions (gap 0.8); 0.85 reaches the same gap but is higher, and no candidate gives a larger gap
 
 ### Requirement: One threshold per mode
-The analysis SHALL produce a separate threshold for bm25 (on the BM25 score) and dense (on the cosine). For hybrid it SHALL evaluate two signals, the top-1 RRF score and the top-1 dense cosine, and select the signal with the higher gap.
+The analysis SHALL produce a separate threshold for bm25 (on the BM25 score) and dense (on the cosine). For hybrid it SHALL evaluate two signals, the top-1 RRF score and the dense cosine of that same top-1 paragraph, and select the signal with the higher gap, the dense cosine on a tie.
 
 #### Scenario: Hybrid signal choice
 - **WHEN** the hybrid analysis finishes

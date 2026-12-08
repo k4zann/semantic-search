@@ -7,7 +7,7 @@ build the same tiny indexes on disk.
 
 import json
 import socket
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -16,10 +16,11 @@ from fastapi.testclient import TestClient
 from numpy.typing import NDArray
 
 from app.bm25 import BM25Index
-from app.config import Selection, Settings
+from app.config import HybridSignal, Selection, Settings, Thresholds
 from app.corpus import Doc
 from app.dense import MatrixIndex, ModelName, embed_passages, save_embeddings
-from app.main import Searcher, app, get_searcher, load_searcher
+from app.main import Searcher, app, get_searcher, get_thresholds, load_searcher
+from app.schemas import Mode
 
 KEYWORDS = ["кот", "река", "город"]
 
@@ -51,18 +52,47 @@ DOCS = [
 TEXTS = [d.full_text for d in DOCS]
 
 
-def make_searcher() -> Searcher:
-    matrix = embed_passages(TEXTS, "e5-small", FakeEncoder())
-    bm25 = BM25Index.build(TEXTS, "stem")
-    return Searcher(DOCS, bm25, MatrixIndex(matrix), "e5-small", FakeEncoder())
+def make_searcher(docs: list[Doc] = DOCS) -> Searcher:
+    texts = [d.full_text for d in docs]
+    matrix = embed_passages(texts, "e5-small", FakeEncoder())
+    bm25 = BM25Index.build(texts, "stem")
+    return Searcher(docs, bm25, MatrixIndex(matrix), "e5-small", FakeEncoder())
+
+
+HYBRID_DOCS = [Doc("z", "", "город"), Doc("x", "", "котик"), Doc("y", "", "кот река")]
+"""Hybrid's #1 isn't dense's #1 here. For the query "кот": dense ranks x ("котик" points the
+same way, cosine 1), then y, then z. BM25 matches only y ("котик" stems to a different word),
+then ranks the zeros in corpus order: y, z, x. RRF: y = 1/62 + 1/61 beats x = 1/61 + 1/63."""
+
+
+def cosine(a: list[float], b: list[float]) -> float:
+    u, v = np.array(a), np.array(b)
+    return float(u @ v / (np.linalg.norm(u) * np.linalg.norm(v)))
+
+
+COSINE_Y = cosine([1.1, 0.1, 0.1], [1.1, 1.1, 0.1])
+"""The query "кот" against y, "кот река": about 0.77."""
+
+FOUND_ALL = Thresholds(bm25=0.0, dense=-1.0, hybrid=0.0, hybrid_signal="rrf")
+"""Every top-1 score reaches these, so every search is found."""
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
-    searcher = make_searcher()
-    app.dependency_overrides[get_searcher] = lambda: searcher
-    yield TestClient(app)  # not entered as a context manager: startup loading is skipped
+def serve() -> Iterator[Callable[[Searcher, Thresholds], TestClient]]:
+    """A client for the given searcher and thresholds, without loading anything from disk."""
+
+    def make(searcher: Searcher, thresholds: Thresholds) -> TestClient:
+        app.dependency_overrides[get_searcher] = lambda: searcher
+        app.dependency_overrides[get_thresholds] = lambda: thresholds
+        return TestClient(app)  # not entered as a context manager: startup loading is skipped
+
+    yield make
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def client(serve: Callable[[Searcher, Thresholds], TestClient]) -> TestClient:
+    return serve(make_searcher(), FOUND_ALL)
 
 
 def test_health_returns_ok(client: TestClient) -> None:
@@ -114,7 +144,7 @@ def test_response_shape_and_order_in_every_mode(client: TestClient, mode: str) -
     assert set(body) == {"query", "mode", "found", "results", "took_ms"}
     assert body["query"] == "кот"
     assert body["mode"] == mode
-    assert body["found"] is True  # until the thresholds of slice 6
+    assert body["found"] is True
     assert 0 <= body["took_ms"] < 1000
     results = body["results"]
     assert len(results) == 3
@@ -157,10 +187,79 @@ def test_result_has_title_and_200_character_snippet(client: TestClient) -> None:
     assert short["snippet"] == "кот кот кот"
 
 
+# --- found: false below the mode's threshold -----------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["bm25", "dense", "hybrid"])
+def test_below_the_threshold_nothing_is_found(
+    serve: Callable[[Searcher, Thresholds], TestClient], mode: Mode
+) -> None:
+    # No BM25 score reaches 1e9, no cosine 1.5 and no RRF score 1.5.
+    thresholds = Thresholds(bm25=1e9, dense=1.5, hybrid=1.5, hybrid_signal="rrf")
+    client = serve(make_searcher(), thresholds)
+    body = client.get("/search", params={"q": "кот", "mode": mode}).json()
+    assert body["found"] is False
+    assert body["results"] == []
+    assert body["query"] == "кот"
+    assert body["mode"] == mode
+    assert 0 <= body["took_ms"] < 1000
+
+
+@pytest.mark.parametrize("mode", ["bm25", "dense", "hybrid"])
+def test_a_top_score_equal_to_the_threshold_is_found(
+    serve: Callable[[Searcher, Thresholds], TestClient], mode: Mode
+) -> None:
+    searcher = make_searcher()
+    top = searcher.search("кот", 1, mode).hits[0][1]
+    thresholds = Thresholds(bm25=top, dense=top, hybrid=top, hybrid_signal="rrf")
+    body = serve(searcher, thresholds).get("/search", params={"q": "кот", "mode": mode}).json()
+    assert body["found"] is True  # refused only when below the threshold
+    assert len(body["results"]) == 5
+
+
+def test_the_other_modes_thresholds_do_not_matter(
+    serve: Callable[[Searcher, Thresholds], TestClient],
+) -> None:
+    thresholds = Thresholds(bm25=0.0, dense=1.5, hybrid=1.5, hybrid_signal="rrf")
+    body = serve(make_searcher(), thresholds).get("/search", params={"q": "кот", "mode": "bm25"})
+    assert body.json()["found"] is True
+
+
+def test_hybrid_reports_the_cosine_of_its_own_top_result() -> None:
+    results = make_searcher(HYBRID_DOCS).search("кот", 3, "hybrid")
+    assert [doc.id for doc, _ in results.hits] == ["y", "x", "z"]
+    assert results.top_cosine == pytest.approx(COSINE_Y, abs=1e-6)  # y's, not x's cosine 1
+    assert make_searcher(HYBRID_DOCS).search("кот", 3, "dense").top_cosine is None
+
+
+@pytest.mark.parametrize(
+    ("signal", "threshold", "found"),
+    [
+        ("dense", 0.7, True),  # y's cosine (0.77) reaches 0.7
+        ("dense", 0.9, False),  # x's cosine 1 would, but hybrid shows y first
+        ("rrf", 0.03, True),  # y's RRF score 1/62 + 1/61 is about 0.0325
+        ("rrf", 0.7, False),  # the cosine threshold applied to the RRF score
+    ],
+)
+def test_hybrid_found_uses_the_selected_signal(
+    serve: Callable[[Searcher, Thresholds], TestClient],
+    signal: HybridSignal,
+    threshold: float,
+    found: bool,
+) -> None:
+    thresholds = Thresholds(bm25=0.0, dense=0.0, hybrid=threshold, hybrid_signal=signal)
+    client = serve(make_searcher(HYBRID_DOCS), thresholds)
+    body = client.get("/search", params={"q": "кот", "mode": "hybrid"}).json()
+    assert body["found"] is found
+    assert [r["id"] for r in body["results"]] == (["y", "x", "z"] if found else [])
+
+
 # --- Startup: what the service loads from disk -------------------------------------------
 
 
-def write_data(root: Path, model: ModelName = "e5-small") -> Settings:
+def write_data(
+    root: Path, model: ModelName = "e5-small", thresholds: Thresholds | None = FOUND_ALL
+) -> Settings:
     """The tiny corpus, its BM25 "stem" index and its embeddings on disk, plus a selection."""
     prepared, index = root / "prepared", root / "index"
     prepared.mkdir()
@@ -171,7 +270,7 @@ def write_data(root: Path, model: ModelName = "e5-small") -> Settings:
     BM25Index.build(TEXTS, "stem").save(index / "bm25_stem")
     save_embeddings(index / f"dense_{model}", embed_passages(TEXTS, model, FakeEncoder()))
     selection = root / "selection.json"
-    Selection(bm25_variant="stem", dense_model=model).save(selection)
+    Selection(bm25_variant="stem", dense_model=model, thresholds=thresholds).save(selection)
     return Settings(
         selection_path=selection, index_dir=index, prepared_dir=prepared, dense_backend="numpy"
     )
@@ -188,7 +287,7 @@ def test_startup_loads_only_the_selected_model_and_warms_it_up(tmp_path: Path) -
     searcher = load_searcher(settings, make_encoder)
     assert [model for model, _ in made] == ["e5-small"]
     assert len(made[0][1].seen) == 1  # one warm-up query, before any request
-    hits = searcher.search("кот", 2, "dense")
+    hits = searcher.search("кот", 2, "dense").hits
     assert [doc.id for doc, _ in hits] == ["a", "b"]
 
 
@@ -201,6 +300,20 @@ def test_service_refuses_to_start_without_the_selection_file(
     with pytest.raises(RuntimeError, match="selection.json") as error, TestClient(app):
         pass
     assert "uv run python -m evals.run_eval" in str(error.value)
+
+
+def test_service_refuses_to_start_without_thresholds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = write_data(tmp_path, thresholds=None)  # a selection from before slice 6
+    monkeypatch.setenv("SELECTION_PATH", str(settings.selection_path))
+    monkeypatch.setenv("INDEX_DIR", str(settings.index_dir))
+    monkeypatch.setenv("PREPARED_DIR", str(settings.prepared_dir))
+    monkeypatch.setenv("DENSE_BACKEND", "numpy")
+    # Checked before the model loads: with no thresholds, nothing else is loaded.
+    with pytest.raises(RuntimeError, match="no thresholds") as error, TestClient(app):
+        pass
+    assert "uv run python -m evals.thresholds" in str(error.value)
 
 
 def test_dense_backend_defaults_to_pgvector(monkeypatch: pytest.MonkeyPatch) -> None:

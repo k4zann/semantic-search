@@ -42,11 +42,11 @@ Owners: **[Claude]** builds plumbing and checks work. **[Student]** implements c
 
 ## 6. Slice 6 — `found: false` below the threshold
 
-- [ ] 6.1 [Claude] Branch `slice-6-threshold`; add `matplotlib`; `evals/thresholds.py` plumbing: top-1 signals for the 50 + 50 questions per mode (hybrid: RRF and dense cosine), one histogram PNG per signal, thresholds and hybrid signal written to `selection.json`; `found` logic in `/search`; verify tests with fake signals and an API test for `found: false`
-- [ ] 6.2 [Claude] Stubs, failing tests and task cards for 6.3–6.4; verify they fail only with `NotImplementedError`
-- [ ] 6.3 [Student] `choose_threshold(answerable, unanswerable)`: observed scores as candidates, maximum (true − false refusal) gap, lower threshold on a tie, returning both rates; verify `tests/test_thresholds.py` passes, including the toy scenario that must choose 0.83
-- [ ] 6.4 [Student] Pick the hybrid signal from the two results, and write 3–5 sentences (in Russian) interpreting the histograms for the README; verify by Claude's review of the reasoning
-- [ ] 6.5 [Claude] Check slice 6: the eval writes 4 histograms and the thresholds; `/search` returns `found: false` for an unanswerable question and `found: true` for an answerable one in every mode; commit and open the PR
+- [x] 6.1 [Claude] Branch `slice-6-threshold`; add `matplotlib`; `evals/thresholds.py` plumbing: top-1 signals for the 50 + 50 questions per mode (hybrid: RRF and dense cosine), one histogram PNG per signal, thresholds and hybrid signal written to `selection.json`; `found` logic in `/search`; verify tests with fake signals and an API test for `found: false`
+- [x] 6.2 [Claude] Stubs, failing tests and task cards for 6.3–6.4; verify they fail only with `NotImplementedError`
+- [x] 6.3 [Student] `choose_threshold(answerable, unanswerable)`: observed scores as candidates, maximum (true − false refusal) gap, lower threshold on a tie, returning both rates; verify `tests/test_thresholds.py` passes, including the toy scenario that must choose 0.83
+- [x] 6.4 [Student] Pick the hybrid signal from the two results, and write 3–5 sentences (in Russian) interpreting the histograms for the README; verify by Claude's review of the reasoning
+- [x] 6.5 [Claude] Check slice 6: the eval writes 4 histograms and the thresholds; `/search` returns `found: false` for an unanswerable question and `found: true` for an answerable one in every mode; commit and open the PR
 
 ## 7. Slice 7 — Part B: `/similar` and kNN accuracy
 
